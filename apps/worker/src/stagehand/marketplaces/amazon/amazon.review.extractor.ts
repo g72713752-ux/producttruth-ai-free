@@ -71,7 +71,12 @@ export class AmazonReviewExtractor {
           verifiedText: verifiedText || undefined,
           helpfulText: helpfulText || undefined,
           variantText: variantText || undefined,
-          sourceCardText: cardText.slice(0, 600),
+          sourceCardText:
+            cardText.length <= 2000
+              ? cardText
+              : helpfulText
+                ? `${cardText.slice(0, 1850)} ... ${helpfulText}`
+                : cardText.slice(0, 2000),
         });
       }
 
