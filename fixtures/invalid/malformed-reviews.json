@@ -1,0 +1,38 @@
+{
+  "isSample": true,
+  "label": "INVALID_FIXTURE_DATA",
+  "reviews": [
+    {
+      "reviewId": "INV-001",
+      "rating": 7,
+      "ratingScale": 5,
+      "title": "Out of bounds rating",
+      "text": "This rating exceeds the 5-star scale and must be rejected.",
+      "reviewDate": "2026-11-10T10:00:00.000Z"
+    },
+    {
+      "reviewId": "INV-002",
+      "rating": -1,
+      "ratingScale": 5,
+      "title": "Negative rating",
+      "text": "Negative rating must be quarantined.",
+      "reviewDate": "2026-11-10T10:00:00.000Z"
+    },
+    {
+      "reviewId": "INV-003",
+      "rating": null,
+      "ratingScale": 5,
+      "title": null,
+      "text": null,
+      "reviewDate": "2026-11-10T10:00:00.000Z"
+    },
+    {
+      "reviewId": "INV-004",
+      "rating": 4,
+      "ratingScale": 5,
+      "title": "Malformed date",
+      "text": "Good product but review date is not parseable.",
+      "reviewDate": "not-a-valid-date"
+    }
+  ]
+}

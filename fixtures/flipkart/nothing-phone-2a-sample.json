@@ -1,0 +1,243 @@
+{
+  "isSample": true,
+  "label": "SAMPLE_FIXTURE_DATA",
+  "marketplace": "flipkart",
+  "countryCode": "IN",
+  "productExternalId": "MOBGTAGPTB3VS24W",
+  "productName": "Sample 5G Smartphone 128GB (Demo Dataset)",
+  "brand": "PhoneSample",
+  "category": "electronics",
+  "reviews": [
+    {
+      "reviewId": "FK-SMP-001",
+      "rating": 5,
+      "ratingScale": 5,
+      "title": "Bright AMOLED display and smooth 120Hz scrolling",
+      "text": "Display visibility outdoors in sunlight is strong and battery easily lasts a full day of mixed social media and navigation.",
+      "reviewDate": "2026-11-26T09:00:00.000Z",
+      "verifiedPurchase": true,
+      "helpfulVotes": 31,
+      "variant": "Obsidian Black 128GB"
+    },
+    {
+      "reviewId": "FK-SMP-002",
+      "rating": 4,
+      "ratingScale": 5,
+      "title": "Clean UI and reliable camera in daylight",
+      "text": "Daylight camera photos have accurate colors and zero bloatware. Low-light shots take a second longer to process.",
+      "reviewDate": "2026-11-22T14:10:00.000Z",
+      "verifiedPurchase": true,
+      "helpfulVotes": 17,
+      "variant": "Obsidian Black 128GB"
+    },
+    {
+      "reviewId": "FK-SMP-003",
+      "rating": 2,
+      "ratingScale": 5,
+      "title": "Gets warm during 5G hotspot and gaming",
+      "text": "Phone heats up noticeably near the camera module after 25 minutes of gaming or using 5G mobile hotspot.",
+      "reviewDate": "2026-11-19T18:30:00.000Z",
+      "verifiedPurchase": true,
+      "helpfulVotes": 26,
+      "variant": "Glacier White 128GB"
+    },
+    {
+      "reviewId": "FK-SMP-004",
+      "rating": 5,
+      "ratingScale": 5,
+      "title": "Fast charging and crisp stereo speakers",
+      "text": "Reaches 80 percent battery in under 35 minutes. Dual speakers are loud enough for casual videos.",
+      "reviewDate": "2026-11-14T11:20:00.000Z",
+      "verifiedPurchase": true,
+      "helpfulVotes": 12,
+      "variant": "Obsidian Black 128GB"
+    },
+    {
+      "reviewId": "FK-SMP-005",
+      "rating": 3,
+      "ratingScale": 5,
+      "title": "Average night camera, great battery backup",
+      "text": "Battery easily gives 7 hours of screen-on time, though indoor night portraits show mild noise.",
+      "reviewDate": "2026-11-10T20:05:00.000Z",
+      "verifiedPurchase": true,
+      "helpfulVotes": 9,
+      "variant": "Obsidian Black 128GB"
+    },
+    {
+      "reviewId": "FK-SMP-006",
+      "rating": 4,
+      "ratingScale": 5,
+      "title": "Smooth everyday performance",
+      "text": "App switching is snappy and fingerprint scanner unlocks accurately without delays.",
+      "reviewDate": "2026-11-05T10:40:00.000Z",
+      "verifiedPurchase": true,
+      "helpfulVotes": 5,
+      "variant": "Glacier White 128GB"
+    },
+    {
+      "reviewId": "FK-SMP-007",
+      "rating": 5,
+      "ratingScale": 5,
+      "title": "Excellent build quality for mid-range",
+      "text": "Frame feels solid in hand and haptics feel tight and crisp while typing.",
+      "reviewDate": "2026-10-30T15:50:00.000Z",
+      "verifiedPurchase": true,
+      "helpfulVotes": 11,
+      "variant": "Obsidian Black 128GB"
+    },
+    {
+      "reviewId": "FK-SMP-008",
+      "rating": 1,
+      "ratingScale": 5,
+      "title": "Charger missing from retail box",
+      "text": "Had to buy a separate PD adapter because no charger is included in the box. Also noticed slight battery drain overnight.",
+      "reviewDate": "2026-10-25T13:15:00.000Z",
+      "verifiedPurchase": true,
+      "helpfulVotes": 40,
+      "variant": "Obsidian Black 128GB"
+    },
+    {
+      "reviewId": "FK-SMP-009",
+      "rating": 4,
+      "ratingScale": 5,
+      "title": "Balanced display colors and good 5G reception",
+      "text": "Maintains steady 5G signal in areas where my older phone dropped to 4G. Display bezels are uniform.",
+      "reviewDate": "2026-10-18T12:00:00.000Z",
+      "verifiedPurchase": true,
+      "helpfulVotes": 8,
+      "variant": "Glacier White 128GB"
+    },
+    {
+      "reviewId": "FK-SMP-010",
+      "rating": 5,
+      "ratingScale": 5,
+      "title": "Reliable software updates and smooth UI",
+      "text": "Received two security patches smoothly with zero bugs. Battery optimization works well.",
+      "reviewDate": "2026-10-10T09:30:00.000Z",
+      "verifiedPurchase": true,
+      "helpfulVotes": 15,
+      "variant": "Obsidian Black 128GB"
+    },
+    {
+      "reviewId": "FK-SMP-011",
+      "rating": 4,
+      "ratingScale": 5,
+      "title": "Good video stabilization in 1080p",
+      "text": "Walking video clips stay steady at 1080p 60fps. Audio pickup during outdoor filming is clear.",
+      "reviewDate": "2026-10-02T16:45:00.000Z",
+      "verifiedPurchase": true,
+      "helpfulVotes": 6,
+      "variant": "Obsidian Black 128GB"
+    },
+    {
+      "reviewId": "FK-SMP-012",
+      "rating": 2,
+      "ratingScale": 5,
+      "title": "Proximity sensor flickers on voice notes",
+      "text": "Screen turns off unpredictably while listening to messaging voice notes indoors.",
+      "reviewDate": "2026-09-25T11:10:00.000Z",
+      "verifiedPurchase": true,
+      "helpfulVotes": 14,
+      "variant": "Glacier White 128GB"
+    },
+    {
+      "reviewId": "FK-SMP-013",
+      "rating": 5,
+      "ratingScale": 5,
+      "title": "Zero lag in daily productivity",
+      "text": "Handles video calls, documents, and navigation smoothly without stuttering.",
+      "reviewDate": "2026-09-18T14:00:00.000Z",
+      "verifiedPurchase": true,
+      "helpfulVotes": 4,
+      "variant": "Obsidian Black 128GB"
+    },
+    {
+      "reviewId": "FK-SMP-014",
+      "rating": 4,
+      "ratingScale": 5,
+      "title": "Good value compared to rivals",
+      "text": "Display brightness and clean software set it apart from ad-heavy phones in this budget.",
+      "reviewDate": "2026-09-10T10:20:00.000Z",
+      "verifiedPurchase": true,
+      "helpfulVotes": 7,
+      "variant": "Obsidian Black 128GB"
+    },
+    {
+      "reviewId": "FK-SMP-015",
+      "rating": 3,
+      "ratingScale": 5,
+      "title": "Plastic back scratches easily without case",
+      "text": "Needs a protective case from day one because the back panel picks up micro-scratches quickly.",
+      "reviewDate": "2026-08-29T17:35:00.000Z",
+      "verifiedPurchase": true,
+      "helpfulVotes": 11,
+      "variant": "Glacier White 128GB"
+    },
+    {
+      "reviewId": "FK-SMP-016",
+      "rating": 5,
+      "ratingScale": 5,
+      "title": "All-day battery with heavy maps usage",
+      "text": "Used GPS navigation for three hours and still ended the day with 35 percent battery.",
+      "reviewDate": "2026-08-20T08:50:00.000Z",
+      "verifiedPurchase": true,
+      "helpfulVotes": 9,
+      "variant": "Obsidian Black 128GB"
+    },
+    {
+      "reviewId": "FK-SMP-017",
+      "rating": 4,
+      "ratingScale": 5,
+      "title": "Crisp selfie camera in good lighting",
+      "text": "Skin tones look natural rather than over-smoothed. Battery charging stays cool.",
+      "reviewDate": "2026-08-12T19:00:00.000Z",
+      "verifiedPurchase": true,
+      "helpfulVotes": 5,
+      "variant": "Obsidian Black 128GB"
+    },
+    {
+      "reviewId": "FK-SMP-018",
+      "rating": 4,
+      "ratingScale": 5,
+      "title": "Great display for reading and streaming",
+      "text": "HDR playback on streaming apps looks vivid and eye comfort mode works well at night.",
+      "reviewDate": "2026-08-01T21:15:00.000Z",
+      "verifiedPurchase": true,
+      "helpfulVotes": 6,
+      "variant": "Glacier White 128GB"
+    },
+    {
+      "reviewId": "FK-SMP-019",
+      "rating": 5,
+      "ratingScale": 5,
+      "title": "Smooth 120Hz and clean animations",
+      "text": "Feels faster than specs suggest thanks to lightweight software.",
+      "reviewDate": "2026-07-24T13:45:00.000Z",
+      "verifiedPurchase": true,
+      "helpfulVotes": 3,
+      "variant": "Obsidian Black 128GB"
+    },
+    {
+      "reviewId": "FK-SMP-020",
+      "rating": 2,
+      "ratingScale": 5,
+      "title": "Gaming frame drops after 30 minutes",
+      "text": "Thermal throttling reduces frame rates in demanding games after half an hour.",
+      "reviewDate": "2026-07-15T16:10:00.000Z",
+      "verifiedPurchase": true,
+      "helpfulVotes": 22,
+      "variant": "Obsidian Black 128GB"
+    },
+    {
+      "reviewId": "FK-SMP-021",
+      "rating": 5,
+      "ratingScale": 5,
+      "title": "Strong call quality and dual-SIM stability",
+      "text": "Voice clarity on VoLTE calls is crisp and switching data SIMs works instantly.",
+      "reviewDate": "2026-07-04T11:25:00.000Z",
+      "verifiedPurchase": true,
+      "helpfulVotes": 4,
+      "variant": "Glacier White 128GB"
+    }
+  ]
+}

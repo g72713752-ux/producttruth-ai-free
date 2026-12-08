@@ -1,0 +1,418 @@
+export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
+
+export type TableDef<
+  Row extends Record<string, unknown>,
+  Insert extends Record<string, unknown> = Partial<Row>,
+  Update extends Record<string, unknown> = Partial<Row>,
+> = {
+  Row: Row;
+  Insert: Insert;
+  Update: Update;
+  Relationships: [];
+};
+
+export type ProfileRow = {
+  id: string;
+  email: string;
+  full_name: string | null;
+  avatar_url: string | null;
+  default_marketplace: 'amazon' | 'flipkart';
+  created_at: string;
+  updated_at: string;
+};
+
+export type UserRoleRow = {
+  id: string;
+  user_id: string;
+  role: 'user' | 'admin';
+  assigned_by: string | null;
+  created_at: string;
+};
+
+export type ProductRow = {
+  id: string;
+  name: string;
+  brand: string | null;
+  category: string | null;
+  description: string | null;
+  image_url: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ProductListingRow = {
+  id: string;
+  product_id: string;
+  marketplace: 'amazon' | 'flipkart';
+  external_product_id: string;
+  canonical_url: string;
+  country_code: string;
+  currency: string | null;
+  last_scraped_at: string | null;
+  created_at: string;
+};
+
+export type AnalysisJobRow = {
+  id: string;
+  user_id: string;
+  product_listing_id: string;
+  status: string;
+  progress: number;
+  mode: 'standard' | 'sample' | 'byok';
+  requested_review_limit: number;
+  collected_review_count: number;
+  qualified_review_count: number;
+  rejected_review_count: number;
+  error_code: string | null;
+  error_message: string | null;
+  idempotency_key: string;
+  pipeline_version: string;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+};
+
+export type ScrapingJobRow = {
+  id: string;
+  analysis_job_id: string;
+  product_listing_id: string;
+  user_id: string;
+  provider: string;
+  mode: string;
+  status: string;
+  requested_limit: number;
+  idempotency_key: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ScrapingRunRow = {
+  id: string;
+  scraping_job_id: string;
+  provider: string;
+  actor_id: string;
+  actor_run_id: string;
+  dataset_id: string | null;
+  actor_status: string;
+  attempt_number: number;
+  started_at: string;
+  finished_at: string | null;
+  estimated_cost: number | null;
+  actual_cost: number | null;
+  currency: string | null;
+  error_code: string | null;
+  error_message: string | null;
+  created_at: string;
+};
+
+export type WebhookEventRow = {
+  id: string;
+  provider: string;
+  event_id: string;
+  event_type: string;
+  actor_run_id: string | null;
+  payload: Json;
+  signature_valid: boolean;
+  processed: boolean;
+  processed_at: string | null;
+  error_message: string | null;
+  received_at: string;
+};
+
+export type RawDatasetFileRow = {
+  id: string;
+  scraping_run_id: string | null;
+  product_listing_id: string;
+  storage_bucket: string;
+  storage_path: string;
+  record_count: number;
+  byte_size: number;
+  sha256: string;
+  provider: string;
+  actor_id: string | null;
+  actor_version: string | null;
+  normalization_version: string;
+  is_sample: boolean;
+  created_at: string;
+};
+
+export type ReviewRow = {
+  id: string;
+  product_listing_id: string;
+  source_review_id: string | null;
+  rating: number | null;
+  rating_scale: number | null;
+  title: string | null;
+  review_text: string | null;
+  review_date: string | null;
+  verified_purchase: boolean | null;
+  helpful_votes: number | null;
+  variant: string | null;
+  source_url: string | null;
+  content_hash: string;
+  raw_dataset_file_id: string | null;
+  is_sample: boolean;
+  scraped_at: string;
+  created_at: string;
+};
+
+export type ReviewQualityCheckRow = {
+  id: string;
+  review_id: string;
+  analysis_job_id: string;
+  classification: string;
+  quality_score: number;
+  reason_codes: string[];
+  signals: Json;
+  created_at: string;
+};
+
+export type ReviewAnalysisRow = {
+  id: string;
+  review_id: string;
+  analysis_job_id: string;
+  sentiment_label: string;
+  positive_prob: number;
+  neutral_prob: number;
+  negative_prob: number;
+  confidence: number;
+  provider_id: string;
+  model: string;
+  prompt_version: string;
+  analysis_version: string;
+  analyzed_at: string;
+};
+
+export type ReviewAspectRow = {
+  id: string;
+  review_id: string;
+  review_analysis_id: string;
+  normalized_aspect: string;
+  original_wording: string;
+  sentiment_label: string;
+  evidence_snippet: string;
+  confidence: number;
+  created_at: string;
+};
+
+export type ProductAspectSummaryRow = {
+  id: string;
+  product_id: string;
+  analysis_job_id: string;
+  aspect_name: string;
+  positive_count: number;
+  negative_count: number;
+  neutral_count: number;
+  mixed_count: number;
+  total_mentions: number;
+  aspect_score: number;
+  confidence: number;
+  uncertainty_note: string | null;
+  created_at: string;
+};
+
+export type ProductInsightRow = {
+  id: string;
+  product_id: string;
+  analysis_job_id: string;
+  insight_type: 'STRENGTH' | 'WEAKNESS' | 'TREND' | 'SUSPICIOUS_ACTIVITY' | 'RECOMMENDATION';
+  title: string;
+  summary: string;
+  aspect: string | null;
+  sentiment: string | null;
+  review_ids: string[];
+  evidence_snippets: string[];
+  suspicion_level: string | null;
+  analysis_version: string;
+  created_at: string;
+};
+
+export type TruthScoreRow = {
+  id: string;
+  product_id: string;
+  analysis_job_id: string;
+  score_version: string;
+  truth_score: number | null;
+  confidence_score: number;
+  eligibility: 'INELIGIBLE' | 'PRELIMINARY' | 'ELIGIBLE';
+  warning_level: 'NONE' | 'LOW_VOLUME' | 'INSUFFICIENT_EVIDENCE';
+  customer_experience_score: number | null;
+  aspect_satisfaction_score: number | null;
+  experience_consistency_score: number | null;
+  recent_experience_score: number | null;
+  review_evidence_quality_score: number | null;
+  available_components: string[];
+  qualified_review_count: number;
+  recent_window_days: number;
+  dataset_version: string;
+  analysis_version: string;
+  calculated_at: string;
+};
+
+export type ScoreSnapshotRow = {
+  id: string;
+  product_id: string;
+  truth_score_id: string;
+  score_version: string;
+  truth_score: number | null;
+  confidence_score: number;
+  components: Json;
+  qualified_review_count: number;
+  dataset_version: string;
+  analysis_version: string;
+  recorded_at: string;
+};
+
+export type SavedProductRow = {
+  id: string;
+  user_id: string;
+  product_id: string;
+  notes: string | null;
+  created_at: string;
+};
+
+export type ProductComparisonRow = {
+  id: string;
+  user_id: string;
+  title: string;
+  product_ids: string[];
+  compatibility_status: 'COMPATIBLE' | 'WARNING' | 'INCOMPATIBLE';
+  compatibility_warning: string | null;
+  summary: Json;
+  created_at: string;
+};
+
+export type AssistantConversationRow = {
+  id: string;
+  user_id: string;
+  product_ids: string[];
+  title: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AssistantMessageRow = {
+  id: string;
+  conversation_id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  citations: Json;
+  insufficient_evidence: boolean;
+  model_metadata: Json | null;
+  created_at: string;
+};
+
+export type DatasetRow = {
+  id: string;
+  user_id: string | null;
+  name: string;
+  description: string | null;
+  marketplace: 'amazon' | 'flipkart';
+  mode: 'sample' | 'live' | 'byok';
+  is_sample: boolean;
+  review_count: number;
+  storage_bucket: string | null;
+  storage_path: string | null;
+  status: string;
+  created_at: string;
+};
+
+export type DataLabUsageRow = {
+  id: string;
+  user_id: string;
+  usage_date: string;
+  products_scraped_today: number;
+  reviews_scraped_today: number;
+  active_concurrent_jobs: number;
+  updated_at: string;
+};
+
+export type UsageLedgerRow = {
+  id: string;
+  user_id: string | null;
+  analysis_job_id: string | null;
+  scraping_run_id: string | null;
+  provider: string;
+  resource_type: string;
+  units: number;
+  estimated_cost_usd: number | null;
+  actual_cost_usd: number | null;
+  currency: string;
+  metadata: Json;
+  created_at: string;
+};
+
+export type ApiCredentialRow = {
+  id: string;
+  user_id: string;
+  provider: 'apify';
+  encrypted_credential: string;
+  key_iv: string;
+  key_tag: string;
+  masked_hint: string;
+  consent_granted_at: string;
+  last_used_at: string | null;
+  created_at: string;
+};
+
+export type SystemSettingRow = {
+  key: string;
+  value_json: Json;
+  description: string | null;
+  updated_by: string | null;
+  updated_at: string;
+};
+
+export type AuditLogRow = {
+  id: string;
+  actor_user_id: string | null;
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  details: Json;
+  ip_address: string | null;
+  created_at: string;
+};
+
+export type Database = {
+  public: {
+    Tables: {
+      profiles: TableDef<ProfileRow>;
+      user_roles: TableDef<UserRoleRow>;
+      products: TableDef<ProductRow>;
+      product_listings: TableDef<ProductListingRow>;
+      analysis_jobs: TableDef<AnalysisJobRow>;
+      scraping_jobs: TableDef<ScrapingJobRow>;
+      scraping_runs: TableDef<ScrapingRunRow>;
+      webhook_events: TableDef<WebhookEventRow>;
+      raw_dataset_files: TableDef<RawDatasetFileRow>;
+      reviews: TableDef<ReviewRow>;
+      review_quality_checks: TableDef<ReviewQualityCheckRow>;
+      review_analyses: TableDef<ReviewAnalysisRow>;
+      review_aspects: TableDef<ReviewAspectRow>;
+      product_aspect_summaries: TableDef<ProductAspectSummaryRow>;
+      product_insights: TableDef<ProductInsightRow>;
+      truth_scores: TableDef<TruthScoreRow>;
+      score_snapshots: TableDef<ScoreSnapshotRow>;
+      saved_products: TableDef<SavedProductRow>;
+      product_comparisons: TableDef<ProductComparisonRow>;
+      assistant_conversations: TableDef<AssistantConversationRow>;
+      assistant_messages: TableDef<AssistantMessageRow>;
+      datasets: TableDef<DatasetRow>;
+      data_lab_usage: TableDef<DataLabUsageRow>;
+      usage_ledger: TableDef<UsageLedgerRow>;
+      api_credentials: TableDef<ApiCredentialRow>;
+      system_settings: TableDef<SystemSettingRow>;
+      audit_logs: TableDef<AuditLogRow>;
+    };
+    Views: Record<string, never>;
+    Functions: {
+      is_admin: {
+        Args: { check_user_id?: string };
+        Returns: boolean;
+      };
+    };
+    Enums: Record<string, never>;
+    CompositeTypes: Record<string, never>;
+  };
+};

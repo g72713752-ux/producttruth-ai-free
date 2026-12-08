@@ -1,0 +1,30 @@
+{
+  "isSample": true,
+  "label": "DUPLICATE_FIXTURE_DATA",
+  "reviews": [
+    {
+      "reviewId": "DUP-001",
+      "rating": 5,
+      "ratingScale": 5,
+      "title": "Great battery backup",
+      "text": "The battery backup on this headset lasts all week during commutes and calls.",
+      "reviewDate": "2026-11-10T10:00:00.000Z"
+    },
+    {
+      "reviewId": "DUP-001",
+      "rating": 5,
+      "ratingScale": 5,
+      "title": "Great battery backup",
+      "text": "The battery backup on this headset lasts all week during commutes and calls.",
+      "reviewDate": "2026-11-10T10:00:00.000Z"
+    },
+    {
+      "reviewId": "DUP-002",
+      "rating": 5,
+      "ratingScale": 5,
+      "title": "Great battery backup!",
+      "text": "The battery backup on this headset lasts all week during commutes and calls!",
+      "reviewDate": "2026-11-10T10:05:00.000Z"
+    }
+  ]
+}

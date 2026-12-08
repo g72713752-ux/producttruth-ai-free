@@ -1,0 +1,20 @@
+groups:
+  - name: producttruth-reliability-alerts
+    rules:
+      - alert: ApiReadinessDown
+        expr: probe_success{service="api",endpoint="/api/v1/health/ready"} == 0
+        for: 2m
+        severity: critical
+      - alert: WorkerHeartbeatMissing
+        expr: probe_success{service="worker",endpoint="/health/ready"} == 0
+        for: 2m
+        severity: critical
+      - alert: RepeatedScrapingFailures
+        expr: increase(scraping_runs_failed_total[15m]) > 5
+        severity: warning
+      - alert: GlobalBudgetNearCap
+        expr: scraping_daily_spend_usd / scraping_daily_budget_usd > 0.85
+        severity: warning
+      - alert: InvalidWebhookSpike
+        expr: increase(webhooks_invalid_total[5m]) > 10
+        severity: warning

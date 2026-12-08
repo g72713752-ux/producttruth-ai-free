@@ -1,0 +1,70 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const MIGRATIONS_DIR = resolve(process.cwd(), 'supabase/migrations');
+
+describe('Supabase PostgreSQL Migrations & RLS Verification', () => {
+  const schemaSql = readFileSync(
+    resolve(MIGRATIONS_DIR, '20261207000001_initial_schema.sql'),
+    'utf8',
+  );
+  const rlsSql = readFileSync(resolve(MIGRATIONS_DIR, '20261207000002_rls_and_grants.sql'), 'utf8');
+  const storageSql = readFileSync(
+    resolve(MIGRATIONS_DIR, '20261207000003_storage_buckets.sql'),
+    'utf8',
+  );
+
+  it('defines all required logical tables from Section 8', () => {
+    const requiredTables = [
+      'profiles',
+      'user_roles',
+      'products',
+      'product_listings',
+      'product_category_mappings',
+      'analysis_jobs',
+      'scraping_jobs',
+      'scraping_runs',
+      'webhook_events',
+      'raw_dataset_files',
+      'reviews',
+      'review_quality_checks',
+      'review_analyses',
+      'review_aspects',
+      'review_flags',
+      'product_aspect_summaries',
+      'product_insights',
+      'truth_scores',
+      'score_snapshots',
+      'saved_products',
+      'product_comparisons',
+      'assistant_conversations',
+      'assistant_messages',
+      'datasets',
+      'data_lab_usage',
+      'usage_ledger',
+      'api_credentials',
+      'provider_configs',
+      'system_settings',
+      'audit_logs',
+    ];
+
+    for (const table of requiredTables) {
+      expect(schemaSql).toContain(`CREATE TABLE public.${table}`);
+      expect(rlsSql).toContain(`ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY`);
+    }
+  });
+
+  it('enforces uniqueness constraints on product listings, analysis jobs, and source reviews', () => {
+    expect(schemaSql).toContain('UNIQUE (marketplace, country_code, external_product_id)');
+    expect(schemaSql).toContain('UNIQUE (user_id, idempotency_key)');
+    expect(schemaSql).toContain('CREATE UNIQUE INDEX idx_reviews_source_identity');
+  });
+
+  it('configures private storage buckets for raw datasets, exports, and analysis artifacts', () => {
+    expect(storageSql).toContain("'raw-datasets'");
+    expect(storageSql).toContain("'dataset-exports'");
+    expect(storageSql).toContain("'analysis-artifacts'");
+    expect(storageSql).toContain('FALSE');
+  });
+});

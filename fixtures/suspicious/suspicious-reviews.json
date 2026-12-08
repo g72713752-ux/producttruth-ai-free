@@ -1,0 +1,46 @@
+{
+  "isSample": true,
+  "label": "SUSPICIOUS_FIXTURE_DATA",
+  "reviews": [
+    {
+      "reviewId": "SUS-001",
+      "rating": 5,
+      "ratingScale": 5,
+      "title": "Best product ever buy now",
+      "text": "Very nice product best quality must buy 100% recommended to everyone.",
+      "reviewDate": "2026-11-20T01:01:00.000Z"
+    },
+    {
+      "reviewId": "SUS-002",
+      "rating": 5,
+      "ratingScale": 5,
+      "title": "Best product ever buy now",
+      "text": "Very nice product best quality must buy 100% recommended to all.",
+      "reviewDate": "2026-11-20T01:02:00.000Z"
+    },
+    {
+      "reviewId": "SUS-003",
+      "rating": 5,
+      "ratingScale": 5,
+      "title": "Best product ever buy now",
+      "text": "Very nice product best quality must buy 100% recommended to friends.",
+      "reviewDate": "2026-11-20T01:03:00.000Z"
+    },
+    {
+      "reviewId": "SUS-004",
+      "rating": 5,
+      "ratingScale": 5,
+      "title": "Terrible broken product",
+      "text": "Stopped working on day one, worst battery and awful build quality, complete waste of money.",
+      "reviewDate": "2026-11-20T01:04:00.000Z"
+    },
+    {
+      "reviewId": "SUS-005",
+      "rating": 1,
+      "ratingScale": 5,
+      "title": "Amazing quality love it",
+      "text": "Absolutely fantastic audio and long battery life, super comfortable and worth every penny.",
+      "reviewDate": "2026-11-20T01:05:00.000Z"
+    }
+  ]
+}

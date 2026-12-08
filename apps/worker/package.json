@@ -1,0 +1,28 @@
+{
+  "name": "@producttruth/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "build": "tsup src/main.ts --format esm --dts --clean",
+    "start": "node dist/main.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@producttruth/ai-contracts": "workspace:*",
+    "@producttruth/config": "workspace:*",
+    "@producttruth/database-types": "workspace:*",
+    "@producttruth/logger": "workspace:*",
+    "@producttruth/scoring-engine": "workspace:*",
+    "@producttruth/scraping-contracts": "workspace:*",
+    "@producttruth/shared-contracts": "workspace:*",
+    "@producttruth/validation": "workspace:*",
+    "@sentry/node": "11.23.0",
+    "@supabase/supabase-js": "2.120.0",
+    "apify-client": "3.0.0",
+    "bullmq": "6.7.13",
+    "ioredis": "6.1.1",
+    "zod": "4.6.7"
+  }
+}

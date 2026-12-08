@@ -1,0 +1,11 @@
+node_modules
+.next
+dist
+coverage
+playwright-report
+test-results
+supabase/.temp
+supabase/.branches
+pnpm-lock.yaml
+apps/web/next-env.d.ts
+.local-data

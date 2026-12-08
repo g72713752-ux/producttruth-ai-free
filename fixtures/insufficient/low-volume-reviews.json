@@ -1,0 +1,58 @@
+{
+  "isSample": true,
+  "label": "INSUFFICIENT_FIXTURE_DATA",
+  "marketplace": "amazon",
+  "countryCode": "IN",
+  "productExternalId": "B0INSUFF01",
+  "productName": "Sample Low-Volume Product (6 Reviews)",
+  "reviews": [
+    {
+      "reviewId": "INS-001",
+      "rating": 5,
+      "ratingScale": 5,
+      "title": "Works well",
+      "text": "Good battery life and lightweight build.",
+      "reviewDate": "2026-11-20T10:00:00.000Z"
+    },
+    {
+      "reviewId": "INS-002",
+      "rating": 4,
+      "ratingScale": 5,
+      "title": "Decent audio",
+      "text": "Audio clarity is decent for calls.",
+      "reviewDate": "2026-11-18T10:00:00.000Z"
+    },
+    {
+      "reviewId": "INS-003",
+      "rating": 3,
+      "ratingScale": 5,
+      "title": "Average comfort",
+      "text": "Earpads feel tight initially.",
+      "reviewDate": "2026-11-15T10:00:00.000Z"
+    },
+    {
+      "reviewId": "INS-004",
+      "rating": 5,
+      "ratingScale": 5,
+      "title": "Fast pairing",
+      "text": "Bluetooth connects immediately.",
+      "reviewDate": "2026-11-10T10:00:00.000Z"
+    },
+    {
+      "reviewId": "INS-005",
+      "rating": 4,
+      "ratingScale": 5,
+      "title": "Good case",
+      "text": "Included pouch protects it nicely.",
+      "reviewDate": "2026-11-05T10:00:00.000Z"
+    },
+    {
+      "reviewId": "INS-006",
+      "rating": 2,
+      "ratingScale": 5,
+      "title": "Weak mic outdoors",
+      "text": "Microphone picks up street noise.",
+      "reviewDate": "2026-11-01T10:00:00.000Z"
+    }
+  ]
+}

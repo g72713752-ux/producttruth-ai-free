@@ -1,0 +1,205 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { Injectable } from '@nestjs/common';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { hasLiveSupabaseConfig, loadConfig, type AppConfig } from '@producttruth/config';
+import type { Database } from '@producttruth/database-types';
+import type { LocalDatabaseState } from './data-store.types';
+
+function createInitialState(config: AppConfig): LocalDatabaseState {
+  return {
+    profiles: [],
+    userRoles: [],
+    products: [],
+    productListings: [],
+    analysisJobs: [],
+    scrapingJobs: [],
+    scrapingRuns: [],
+    webhookEvents: [],
+    rawDatasetFiles: [],
+    reviews: [],
+    reviewQualityChecks: [],
+    reviewAnalyses: [],
+    reviewAspects: [],
+    productAspectSummaries: [],
+    productInsights: [],
+    truthScores: [],
+    scoreSnapshots: [],
+    savedProducts: [],
+    productComparisons: [],
+    assistantConversations: [],
+    assistantMessages: [],
+    datasets: [
+      {
+        id: '11111111-1111-4111-8111-111111111101',
+        user_id: null,
+        name: 'Amazon India — Sample Wireless ANC Headphones (22 Reviews)',
+        description:
+          'Explicitly labeled synthetic sample dataset demonstrating positive, mixed, and negative feedback with aspect mentions.',
+        marketplace: 'amazon',
+        mode: 'sample',
+        is_sample: true,
+        review_count: 22,
+        storage_bucket: null,
+        storage_path: 'fixtures/amazon/sony-wh1000xm5-sample.json',
+        status: 'READY',
+        created_at: '2026-12-01T00:00:00.000Z',
+      },
+      {
+        id: '11111111-1111-4111-8111-111111111102',
+        user_id: null,
+        name: 'Flipkart India — Sample 5G Smartphone 128GB (21 Reviews)',
+        description:
+          'Explicitly labeled synthetic sample dataset demonstrating Flipkart electronics reviews across camera, display, battery, and thermals.',
+        marketplace: 'flipkart',
+        mode: 'sample',
+        is_sample: true,
+        review_count: 21,
+        storage_bucket: null,
+        storage_path: 'fixtures/flipkart/nothing-phone-2a-sample.json',
+        status: 'READY',
+        created_at: '2026-12-01T00:00:00.000Z',
+      },
+    ],
+    dataLabUsage: [],
+    usageLedger: [],
+    apiCredentials: [],
+    auditLogs: [],
+    systemSettings: {
+      'scraping.kill_switch': { enabled: false, reason: null },
+      'scraping.daily_global_budget_usd': { limit: config.DAILY_GLOBAL_SCRAPE_BUDGET_USD },
+      'quotas.free_tier': {
+        reviewsPerProduct: config.DEFAULT_FREE_REVIEWS_PER_PRODUCT,
+        productsPerDay: config.DEFAULT_FREE_PRODUCTS_PER_DAY,
+        concurrentJobs: config.DEFAULT_FREE_CONCURRENT_JOBS,
+        dailyReviews: config.DEFAULT_FREE_DAILY_REVIEWS,
+      },
+    },
+    providerConfigs: [
+      {
+        providerType: 'scraping',
+        providerName: 'fixture',
+        enabled: true,
+        configJson: { mode: 'sample-only' },
+      },
+      {
+        providerType: 'scraping',
+        providerName: 'apify',
+        enabled: config.SCRAPING_PROVIDER === 'apify',
+        configJson: {
+          amazonActorId: config.APIFY_AMAZON_ACTOR_ID ? '[CONFIGURED]' : '',
+          flipkartActorId: config.APIFY_FLIPKART_ACTOR_ID ? '[CONFIGURED]' : '',
+        },
+      },
+      {
+        providerType: 'ai',
+        providerName: 'mock',
+        enabled: true,
+        configJson: { deterministic: true },
+      },
+      {
+        providerType: 'ai',
+        providerName: config.AI_PROVIDER === 'mock' ? 'tokenrouter' : config.AI_PROVIDER,
+        enabled: config.AI_PROVIDER !== 'mock',
+        configJson: {
+          model: config.AI_MODEL,
+          baseUrl: config.OPENAI_BASE_URL,
+        },
+      },
+    ],
+    exports: {},
+  };
+}
+
+@Injectable()
+export class DataStoreService {
+  readonly config: AppConfig;
+  readonly supabaseAdmin: SupabaseClient<Database> | null;
+  private memoryState: LocalDatabaseState;
+  private readonly stateFilePath: string | null;
+
+  constructor() {
+    this.config = loadConfig();
+    this.memoryState = createInitialState(this.config);
+
+    if (this.config.PERSISTENCE_MODE === 'supabase' && hasLiveSupabaseConfig(this.config)) {
+      this.supabaseAdmin = createClient<Database>(
+        this.config.SUPABASE_URL,
+        this.config.SUPABASE_SECRET_KEY,
+        { auth: { persistSession: false, autoRefreshToken: false } },
+      );
+      this.stateFilePath = null;
+    } else {
+      this.supabaseAdmin = null;
+      this.stateFilePath =
+        this.config.NODE_ENV === 'test'
+          ? null
+          : resolve(process.cwd(), '.local-data/producttruth-state.json');
+
+      if (this.stateFilePath && existsSync(this.stateFilePath)) {
+        try {
+          const loaded = JSON.parse(readFileSync(this.stateFilePath, 'utf8')) as LocalDatabaseState;
+          this.memoryState = { ...createInitialState(this.config), ...loaded };
+        } catch {
+          this.persistLocalState();
+        }
+      } else if (this.stateFilePath) {
+        this.persistLocalState();
+      }
+    }
+  }
+
+  get isSupabaseMode(): boolean {
+    return this.supabaseAdmin !== null;
+  }
+
+  createUserScopedSupabaseClient(accessToken: string): SupabaseClient<Database> | null {
+    if (!hasLiveSupabaseConfig(this.config)) {
+      return null;
+    }
+    return createClient<Database>(this.config.SUPABASE_URL, this.config.SUPABASE_PUBLISHABLE_KEY, {
+      global: {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      },
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+  }
+
+  readLocalState(): LocalDatabaseState {
+    if (this.stateFilePath && existsSync(this.stateFilePath)) {
+      try {
+        const raw = readFileSync(this.stateFilePath, 'utf8');
+        this.memoryState = JSON.parse(raw) as LocalDatabaseState;
+      } catch {
+        // Fallback to in-memory state if concurrent read collided
+      }
+    }
+    return this.memoryState;
+  }
+
+  mutateLocalState<T>(mutator: (state: LocalDatabaseState) => T): T {
+    const state = this.readLocalState();
+    const result = mutator(state);
+    this.memoryState = state;
+    this.persistLocalState();
+    return result;
+  }
+
+  resetForTests(): void {
+    this.memoryState = createInitialState(this.config);
+    this.persistLocalState();
+  }
+
+  newId(): string {
+    return randomUUID();
+  }
+
+  private persistLocalState(): void {
+    if (!this.stateFilePath) return;
+    mkdirSync(dirname(this.stateFilePath), { recursive: true });
+    writeFileSync(this.stateFilePath, JSON.stringify(this.memoryState, null, 2), 'utf8');
+  }
+}
