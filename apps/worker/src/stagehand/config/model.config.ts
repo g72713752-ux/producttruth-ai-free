@@ -21,31 +21,73 @@ interface OpenAIChatResponse {
   };
 }
 
-function extractMessageText(
-  content: string | { type: string; text?: string } | Array<{ type: string; text?: string }>,
+type StagehandContentBlock = {
+  type: string;
+  text?: string;
+  id?: string;
+  name?: string;
+  input?: Record<string, unknown>;
+  toolUseId?: string;
+  content?: Array<{ type: string; text?: string }>;
+};
+
+function extractMessageContent(
+  content: string | StagehandContentBlock | StagehandContentBlock[],
 ): string {
   if (typeof content === 'string') return content;
-  if (Array.isArray(content)) {
-    return content
-      .filter((c) => c.type === 'text' && typeof c.text === 'string')
-      .map((c) => c.text)
-      .join('\n');
+  const blocks = Array.isArray(content) ? content : [content];
+  const parts: string[] = [];
+  for (const c of blocks) {
+    if (c.type === 'text' && typeof c.text === 'string') {
+      parts.push(c.text);
+    } else if (c.type === 'tool_use' && c.name) {
+      parts.push(`Tool call ${c.name}: ${JSON.stringify(c.input ?? {})}`);
+    } else if (c.type === 'tool_result' && Array.isArray(c.content)) {
+      const inner = c.content
+        .filter((b) => b.type === 'text' && typeof b.text === 'string')
+        .map((b) => b.text)
+        .join('\n');
+      if (inner) parts.push(inner);
+    }
   }
-  return content.type === 'text' && typeof content.text === 'string' ? content.text : '';
+  return parts.join('\n');
 }
 
-function stripJsonFences(raw: string): string {
-  let cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-  const match = cleaned.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  if (match?.[1]) {
-    cleaned = match[1].trim();
+function parseModelJson(raw: string): Record<string, unknown> {
+  const withoutThink = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const candidates = [withoutThink];
+
+  const fenceMatch = withoutThink.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  if (fenceMatch?.[1]) {
+    candidates.push(fenceMatch[1].trim());
   }
-  return cleaned;
+
+  const firstBrace = withoutThink.indexOf('{');
+  const lastBrace = withoutThink.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    candidates.push(withoutThink.slice(firstBrace, lastBrace + 1));
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (parsed && typeof parsed === 'object') {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+
+  throw new Error(
+    `Stagehand ClientLLM received non-JSON structured output: ${withoutThink.slice(0, 180)}`,
+  );
 }
 
 /**
  * Creates a Stagehand V4 ClientLLM adapter for custom OpenAI-compatible endpoints
- * (such as TokenRouter) without mixing Stagehand AI config with ProductTruth AI config.
+ * (such as TokenRouter with deepseek/deepseek-v4.1-flash-1017-free) while keeping
+ * Stagehand browser model config separate from ProductTruth Intelligence AI config.
  */
 export function createOpenAICompatibleClientLLM(params: {
   baseUrl: string;
@@ -63,7 +105,9 @@ export function createOpenAICompatibleClientLLM(params: {
         messages.push({ role: 'system', content: request.systemPrompt });
       }
       for (const msg of request.messages) {
-        const text = extractMessageText(msg.content as Array<{ type: string; text?: string }>);
+        const text = extractMessageContent(
+          msg.content as string | StagehandContentBlock | StagehandContentBlock[],
+        );
         if (text) {
           messages.push({ role: msg.role, content: text });
         }
@@ -79,26 +123,62 @@ export function createOpenAICompatibleClientLLM(params: {
         });
       }
 
+      const tools =
+        'tools' in request && Array.isArray(request.tools) && request.tools.length > 0
+          ? request.tools.map((t) => ({
+              type: 'function' as const,
+              function: {
+                name: t.name,
+                ...(t.description ? { description: t.description } : {}),
+                parameters: t.inputSchema,
+              },
+            }))
+          : undefined;
+
       const body: Record<string, unknown> = {
         model: params.modelName,
         temperature: request.temperature ?? 0,
         max_tokens: 4096,
         messages,
         ...(isJsonSchema ? { response_format: { type: 'json_object' } } : {}),
+        ...(tools ? { tools } : {}),
       };
       if (baseUrl.includes('tokenrouter') || params.modelName.includes('deepseek')) {
         body.reasoning_effort = 'low';
       }
 
-      const response = await fetch(`${baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${params.apiKey}`,
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      let response: Response | null = null;
+      let lastError: unknown;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          response = await fetch(`${baseUrl}/chat/completions`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${params.apiKey}`,
+            },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(timeoutMs),
+          });
+          if (response.ok || (response.status !== 429 && response.status < 500) || attempt === 2) {
+            break;
+          }
+        } catch (err) {
+          lastError = err;
+          const errMsg = err instanceof Error ? `${err.name} ${err.message}` : String(err);
+          const transient = /timeout|abort|econnreset|fetch failed|network/i.test(errMsg);
+          if (!transient || attempt === 2) {
+            throw err;
+          }
+        }
+        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+      }
+
+      if (!response) {
+        throw lastError instanceof Error
+          ? lastError
+          : new Error('Stagehand ClientLLM fetch failed.');
+      }
 
       if (!response.ok) {
         const err = await response.text().catch(() => '');
@@ -106,7 +186,9 @@ export function createOpenAICompatibleClientLLM(params: {
       }
 
       const json = (await response.json()) as OpenAIChatResponse;
-      const contentText = json.choices?.[0]?.message?.content ?? '';
+      const msg = json.choices?.[0]?.message;
+      const contentText = msg?.content ?? '';
+      const toolCalls = msg?.tool_calls ?? [];
       const usage = {
         inputTokens: json.usage?.prompt_tokens ?? 0,
         outputTokens: json.usage?.completion_tokens ?? 0,
@@ -114,12 +196,30 @@ export function createOpenAICompatibleClientLLM(params: {
       };
 
       if (isJsonSchema) {
-        const parsed = JSON.parse(stripJsonFences(contentText)) as Record<string, unknown>;
+        const parsed = parseModelJson(contentText);
         return {
           role: 'assistant' as const,
           content: [{ type: 'text' as const, text: JSON.stringify(parsed) }],
           outputFormat: 'json_schema' as const,
           structuredContent: parsed as Record<string, never>,
+          usage,
+        };
+      }
+
+      if (toolCalls.length > 0) {
+        const blocks = [
+          ...(contentText ? [{ type: 'text' as const, text: contentText }] : []),
+          ...toolCalls.map((tc) => ({
+            type: 'tool_use' as const,
+            id: tc.id,
+            name: tc.function.name,
+            input: parseModelJson(tc.function.arguments || '{}') as Record<string, never>,
+          })),
+        ];
+        return {
+          role: 'assistant' as const,
+          content: blocks,
+          outputFormat: 'text' as const,
           usage,
         };
       }

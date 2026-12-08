@@ -52,6 +52,10 @@ export interface MarketplaceBrowserAdapter {
     pageType: MarketplacePageType;
     blocked: boolean;
     reason?: string;
+    evidence?: string[];
+    title?: string;
+    url?: string;
+    httpStatus?: number | null;
   }>;
 
   buildReviewsPageUrl(context: BrowserExtractionContext): Promise<string | null>;

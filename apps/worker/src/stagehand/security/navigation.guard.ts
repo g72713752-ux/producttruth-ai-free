@@ -11,10 +11,24 @@ export class NavigationGuard {
       allowedFixtureOrigin: options.allowedFixtureOrigin,
     });
 
-    const response = await page.goto(validated.toString(), {
-      waitUntil: 'domcontentloaded',
-      timeout: options.timeoutMs,
-    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const response = await Promise.race([
+      page
+        .goto(validated.toString(), {
+          waitUntil: 'domcontentloaded',
+          timeout: options.timeoutMs,
+        })
+        .finally(() => {
+          if (timer) clearTimeout(timer);
+        }),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          const err = new Error(`Navigation timed out after ${options.timeoutMs}ms`);
+          err.name = 'TimeoutError';
+          reject(err);
+        }, options.timeoutMs);
+      }),
+    ]);
 
     const landedUrl = await page.url();
     UrlGuard.validateNavigationTarget(landedUrl, {

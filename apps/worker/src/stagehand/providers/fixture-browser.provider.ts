@@ -145,7 +145,7 @@ export async function startFixtureHtmlServer(): Promise<FixtureServerHandle> {
     if (path.includes('/empty')) {
       res.writeHead(200, { 'Content-Type': 'text/html' });
       res.end(
-        '<html><head><title>Empty Reviews</title></head><body><h1 id="productTitle">Empty Product</h1><div data-hook="no-reviews-section">No customer reviews yet.</div></body></html>',
+        '<html><head><title>Empty Reviews</title></head><body><h1 id="productTitle" class="VU-ZEz">Empty Product</h1><div data-hook="no-reviews-section" data-testid="fk-no-reviews" class="no-reviews-found">No customer reviews yet.</div></body></html>',
       );
       return;
     }
@@ -206,6 +206,7 @@ export async function startFixtureHtmlServer(): Promise<FixtureServerHandle> {
     origin,
     close: () =>
       new Promise<void>((resolveClose, rejectClose) => {
+        server.closeAllConnections?.();
         server.close((err) => (err ? rejectClose(err) : resolveClose()));
       }),
   };

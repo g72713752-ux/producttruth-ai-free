@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Page, Stagehand, StagehandBrowser } from '@browserbasehq/stagehand';
 import type { StructuredLogger } from '@producttruth/logger';
 import type { StagehandRuntimeConfig } from '../config/stagehand.config.js';
+import type { StagehandDiagnosticCollector } from '../diagnostics/diagnostics.collector.js';
 import { BrowserFactory } from '../factories/browser.factory.js';
 import { StagehandFactory } from '../factories/stagehand.factory.js';
 import { OutboundRequestPolicy } from '../security/outbound-request.policy.js';
@@ -50,6 +51,7 @@ export class BrowserSessionManager {
   async startSession(params: {
     scrapingJobId: string;
     allowedFixtureHost?: string;
+    diagnostics?: StagehandDiagnosticCollector;
   }): Promise<ManagedBrowserSession> {
     const sessionId = randomUUID();
     const now = new Date().toISOString();
@@ -61,58 +63,119 @@ export class BrowserSessionManager {
       startedAt: now,
       lastActiveAt: now,
     };
+    const diag = params.diagnostics;
+    diag?.setBrowserSessionStatus('CREATED');
 
-    await this.resourceManager.waitForSlot(this.config.browserStartTimeoutMs);
+    if (diag) {
+      await diag.runStage('browser_provider_initialization', async () => {
+        if (!this.config.enabled) {
+          throw new Error('Stagehand runtime is disabled (STAGEHAND_ENABLED=false).');
+        }
+        await this.resourceManager.waitForSlot(this.config.browserStartTimeoutMs);
+        return { browserProvider: this.config.browserProvider };
+      });
+    } else {
+      await this.resourceManager.waitForSlot(this.config.browserStartTimeoutMs);
+    }
+
     let browser: StagehandBrowser | null = null;
     let stagehand: Stagehand | null = null;
 
     try {
       metadata.state = 'STARTING';
-      browser = await BrowserFactory.createBrowser(this.config);
+      diag?.setBrowserSessionStatus('STARTING');
+
+      browser = diag
+        ? await diag.runStage('chromium_launch', () => BrowserFactory.createBrowser(this.config))
+        : await BrowserFactory.createBrowser(this.config);
       metadata.providerSessionId = browser.sessionId;
 
-      stagehand = await StagehandFactory.createStagehand(browser, this.config);
-      const browserContext = stagehand.browser.context;
-      await OutboundRequestPolicy.applyToContext(browserContext, params.allowedFixtureHost);
+      const initFn = async () => {
+        stagehand = await StagehandFactory.createStagehand(browser!, this.config);
+        const browserContext = stagehand.browser.context;
+        await OutboundRequestPolicy.applyToContext(browserContext, params.allowedFixtureHost);
+        return (await browserContext.activePage()) ?? (await browserContext.newPage());
+      };
 
-      const page = (await browserContext.activePage()) ?? (await browserContext.newPage());
+      const page = diag ? await diag.runStage('stagehand_initialization', initFn) : await initFn();
 
       metadata.state = 'READY';
       metadata.lastActiveAt = new Date().toISOString();
+      diag?.setBrowserSessionStatus('READY');
 
-      const session: ManagedBrowserSession = { metadata, browser, stagehand, page };
+      const session: ManagedBrowserSession = {
+        metadata,
+        browser,
+        stagehand: stagehand!,
+        page,
+      };
       this.activeSessions.set(sessionId, session);
       return session;
     } catch (error) {
       metadata.state = 'FAILED';
       metadata.failureReason = error instanceof Error ? error.message : String(error);
-      await BrowserCleanupManager.closeSessionResources({
+      diag?.setBrowserSessionStatus('FAILED');
+
+      const beforeCount = this.activeSessions.size;
+      const cleanupStarted = new Date().toISOString();
+      const cleanupStartMs = Date.now();
+      const cleanup = await BrowserCleanupManager.closeSessionResources({
         stagehand,
         browser,
         logger: this.logger,
         sessionId,
       });
       this.resourceManager.releaseSlot();
+      const afterCount = this.activeSessions.size;
+
+      diag?.setCleanupDiagnostics({
+        stagehand_close_attempted: cleanup.stagehandCloseAttempted,
+        stagehand_closed: cleanup.stagehandClosed,
+        browser_close_attempted: cleanup.browserCloseAttempted,
+        browser_closed: cleanup.browserClosed,
+        active_sessions_before_cleanup: beforeCount,
+        active_sessions_after_cleanup: afterCount,
+        cleanup_errors: cleanup.errors,
+        orphaned_process_count: null,
+      });
+      diag?.markStage('browser_cleanup', cleanup.errors.length === 0 ? 'PASSED' : 'FAILED', {
+        startedAt: cleanupStarted,
+        durationMs: Date.now() - cleanupStartMs,
+        errorCode: cleanup.errors.length > 0 ? 'CLEANUP_ERROR' : null,
+        errorMessage: cleanup.errors.length > 0 ? cleanup.errors.join('; ') : null,
+      });
+
       throw error;
     }
   }
 
-  updateState(sessionId: string, state: BrowserSessionLifecycleState): void {
+  updateState(
+    sessionId: string,
+    state: BrowserSessionLifecycleState,
+    diagnostics?: StagehandDiagnosticCollector,
+  ): void {
     const session = this.activeSessions.get(sessionId);
     if (session) {
       session.metadata.state = state;
       session.metadata.lastActiveAt = new Date().toISOString();
     }
+    diagnostics?.setBrowserSessionStatus(state);
   }
 
   async closeSession(
     sessionId: string,
     failureReason?: string,
+    diagnostics?: StagehandDiagnosticCollector,
   ): Promise<BrowserSessionMetadata | null> {
     const session = this.activeSessions.get(sessionId);
     if (!session) return null;
 
+    const beforeCount = this.activeSessions.size;
+    const cleanupStarted = new Date().toISOString();
+    const cleanupStartMs = Date.now();
     session.metadata.state = 'CLOSING';
+    diagnostics?.setBrowserSessionStatus('CLOSING');
+
     const cleanup = await BrowserCleanupManager.closeSessionResources({
       stagehand: session.stagehand,
       browser: session.browser,
@@ -133,6 +196,26 @@ export class BrowserSessionManager {
 
     this.activeSessions.delete(sessionId);
     this.resourceManager.releaseSlot();
+    const afterCount = this.activeSessions.size;
+
+    diagnostics?.setBrowserSessionStatus(session.metadata.state);
+    diagnostics?.setCleanupDiagnostics({
+      stagehand_close_attempted: cleanup.stagehandCloseAttempted,
+      stagehand_closed: cleanup.stagehandClosed,
+      browser_close_attempted: cleanup.browserCloseAttempted,
+      browser_closed: cleanup.browserClosed,
+      active_sessions_before_cleanup: beforeCount,
+      active_sessions_after_cleanup: afterCount,
+      cleanup_errors: cleanup.errors,
+      orphaned_process_count: null,
+    });
+    diagnostics?.markStage('browser_cleanup', cleanup.errors.length === 0 ? 'PASSED' : 'FAILED', {
+      startedAt: cleanupStarted,
+      durationMs: Date.now() - cleanupStartMs,
+      errorCode: cleanup.errors.length > 0 ? 'CLEANUP_ERROR' : null,
+      errorMessage: cleanup.errors.length > 0 ? cleanup.errors.join('; ') : null,
+    });
+
     return { ...session.metadata };
   }
 

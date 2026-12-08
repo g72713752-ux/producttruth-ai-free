@@ -85,7 +85,7 @@ export const EnvSchema = z.object({
   OPENAI_API_KEY: z.string().optional().default(''),
   OPENAI_BASE_URL: z.string().default('https://api.tokenrouter.com/v1'),
   GEMINI_API_KEY: z.string().optional().default(''),
-  AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(90000),
+  AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(120000),
   CREDENTIALS_ENCRYPTION_KEY: z.string().optional().default(''),
   DAILY_GLOBAL_SCRAPE_BUDGET_USD: z.coerce.number().nonnegative().default(10),
   DEFAULT_FREE_REVIEWS_PER_PRODUCT: z.coerce.number().int().positive().default(20),

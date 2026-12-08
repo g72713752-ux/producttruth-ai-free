@@ -24,7 +24,7 @@
   },
   "scripts": {
     "dev": "tsx watch src/main.ts",
-    "build": "tsup src/main.ts src/stagehand/index.ts --format esm,cjs --dts --clean",
+    "build": "tsup src/main.ts src/stagehand/index.ts src/stagehand/diagnostics/run-diagnostics.cli.ts --format esm,cjs --dts --clean",
     "start": "node dist/main.js",
     "typecheck": "tsc --noEmit"
   },

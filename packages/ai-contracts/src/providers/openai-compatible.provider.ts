@@ -40,9 +40,16 @@ function extractJsonText(raw: string): string {
   // Strip <think>...</think> blocks if a reasoning model emits them in content
   cleaned = cleaned.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
   // Strip markdown code fences if present
-  const fenceMatch = cleaned.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   if (fenceMatch?.[1]) {
     cleaned = fenceMatch[1].trim();
+  }
+  if (!cleaned.startsWith('{') && !cleaned.startsWith('[')) {
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      cleaned = cleaned.slice(firstBrace, lastBrace + 1);
+    }
   }
   return cleaned;
 }
@@ -86,15 +93,36 @@ export class OpenAICompatibleAIProvider implements AIProvider {
       requestBody.reasoning_effort = effort;
     }
 
-    const response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${this.options.apiKey}`,
-      },
-      body: JSON.stringify(requestBody),
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
+    let response: Response | null = null;
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${this.options.apiKey}`,
+          },
+          body: JSON.stringify(requestBody),
+          signal: AbortSignal.timeout(this.timeoutMs),
+        });
+        if (response.ok || (response.status !== 429 && response.status < 500) || attempt === 1) {
+          break;
+        }
+      } catch (err) {
+        lastError = err;
+        const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err);
+        const transient = /timeout|abort|econnreset|fetch failed|network/i.test(msg);
+        if (!transient || attempt === 1) {
+          throw err;
+        }
+      }
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+
+    if (!response) {
+      throw lastError instanceof Error ? lastError : new Error('AI request failed.');
+    }
 
     if (!response.ok) {
       const errBody = await response.text().catch(() => '');

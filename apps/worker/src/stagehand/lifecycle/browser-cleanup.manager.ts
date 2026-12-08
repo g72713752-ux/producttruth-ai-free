@@ -2,7 +2,9 @@ import type { Stagehand, StagehandBrowser } from '@browserbasehq/stagehand';
 import type { StructuredLogger } from '@producttruth/logger';
 
 export interface CleanupResult {
+  stagehandCloseAttempted: boolean;
   stagehandClosed: boolean;
+  browserCloseAttempted: boolean;
   browserClosed: boolean;
   errors: string[];
 }
@@ -15,7 +17,9 @@ export class BrowserCleanupManager {
     sessionId?: string;
   }): Promise<CleanupResult> {
     const errors: string[] = [];
+    const stagehandCloseAttempted = Boolean(params.stagehand);
     let stagehandClosed = false;
+    const browserCloseAttempted = Boolean(params.browser);
     let browserClosed = false;
 
     if (params.stagehand) {
@@ -48,6 +52,12 @@ export class BrowserCleanupManager {
       }
     }
 
-    return { stagehandClosed, browserClosed, errors };
+    return {
+      stagehandCloseAttempted,
+      stagehandClosed,
+      browserCloseAttempted,
+      browserClosed,
+      errors,
+    };
   }
 }

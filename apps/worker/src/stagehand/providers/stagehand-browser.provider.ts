@@ -9,6 +9,7 @@ import type {
   ScrapingRunStatus,
 } from '@producttruth/scraping-contracts';
 import type { StagehandRuntimeConfig } from '../config/stagehand.config.js';
+import type { StagehandDiagnosticCollector } from '../diagnostics/diagnostics.collector.js';
 import {
   ExtractionOrchestrator,
   type OrchestratedExtractionResult,
@@ -64,8 +65,14 @@ export class StagehandBrowserScrapingProvider implements ScrapingProvider {
     }
   }
 
-  async start(input: ScrapingInput): Promise<ScrapingRun> {
-    await this.validateInput(input);
+  async start(
+    input: ScrapingInput & { diagnostics?: StagehandDiagnosticCollector },
+  ): Promise<ScrapingRun> {
+    if (input.diagnostics) {
+      await input.diagnostics.runStage('url_validation', () => this.validateInput(input));
+    } else {
+      await this.validateInput(input);
+    }
 
     const hash = createHash('sha256')
       .update(`${input.marketplace}:${input.productExternalId}:${input.idempotencyKey}`)
@@ -99,6 +106,7 @@ export class StagehandBrowserScrapingProvider implements ScrapingProvider {
         maxReviews: input.maxReviews,
         allowedFixtureOrigin: this.allowedFixtureOrigin,
         isCancelled: () => storedRun.cancelled,
+        diagnostics: input.diagnostics,
       });
 
       const canonicalItems: Record<string, unknown>[] = result.reviews.map((r) => ({

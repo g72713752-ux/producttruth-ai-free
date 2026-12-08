@@ -1,5 +1,7 @@
 import type { StructuredLogger } from '@producttruth/logger';
 import type { StagehandRuntimeConfig } from '../config/stagehand.config.js';
+import type { StagehandDiagnosticCollector } from '../diagnostics/diagnostics.collector.js';
+import { redactSensitiveUrl } from '../diagnostics/diagnostics.redactor.js';
 import type { BrowserSessionManager } from '../lifecycle/browser-session.manager.js';
 import type {
   MarketplaceBrowserAdapter,
@@ -10,6 +12,7 @@ import { traceBrowserOperation, type BrowserTraceSpan } from '../observability/b
 import { StagehandMetricsCollector } from '../observability/stagehand.metrics.js';
 import { NavigationGuard } from '../security/navigation.guard.js';
 import { RedirectGuard } from '../security/redirect.guard.js';
+import { UrlGuard } from '../security/url.guard.js';
 import { StagehandExtractionError } from './extraction.errors.js';
 import { ThreeStageExtractionStrategy } from './extraction.strategy.js';
 import type { MarketplaceProductData } from './extraction.validator.js';
@@ -40,6 +43,19 @@ export interface OrchestratedExtractionResult {
   blockedReason?: string;
 }
 
+function classifyNavigationError(error: unknown): StagehandExtractionError {
+  if (error instanceof StagehandExtractionError) return error;
+  const msg = error instanceof Error ? error.message : String(error);
+  const name = error instanceof Error ? error.name : '';
+  if (name === 'TimeoutError' || /timeout|timed out/i.test(msg)) {
+    return new StagehandExtractionError('NAVIGATION_TIMEOUT', msg);
+  }
+  if (/unsafe url|blocked|disallowed|malformed/i.test(msg)) {
+    return new StagehandExtractionError('UNSUPPORTED_DOMAIN', msg);
+  }
+  return new StagehandExtractionError('BROWSER_DISCONNECTED', msg);
+}
+
 export class ExtractionOrchestrator {
   constructor(
     private readonly config: StagehandRuntimeConfig,
@@ -58,6 +74,7 @@ export class ExtractionOrchestrator {
       checkpoint: PageCheckpoint,
       pageReviews: VerifiedExtractedReview[],
     ) => Promise<void>;
+    diagnostics?: StagehandDiagnosticCollector;
   }): Promise<OrchestratedExtractionResult> {
     const metrics = new StagehandMetricsCollector();
     const spans: BrowserTraceSpan[] = [];
@@ -66,9 +83,24 @@ export class ExtractionOrchestrator {
     const invalidRecords: Array<{ pageNumber: number; index: number; reason: string }> = [];
     const seenFingerprints = new Set<string>();
     const deadlineMs = Date.now() + this.config.jobTimeoutMs;
+    const diag = params.diagnostics;
 
-    const urlObj = new URL(params.targetUrl);
-    const resolved = await params.adapter.resolveProductIdentity(urlObj);
+    const urlObj = diag
+      ? await diag.runStage('url_validation', () =>
+          UrlGuard.validateNavigationTarget(params.targetUrl, {
+            allowedFixtureOrigin: params.allowedFixtureOrigin,
+          }),
+        )
+      : new URL(params.targetUrl);
+
+    const resolved = diag
+      ? await diag.runStage('marketplace_identity_detection', async () => {
+          const identity = await params.adapter.resolveProductIdentity(urlObj);
+          diag.setIdentity(identity.marketplace, identity.externalProductId);
+          return identity;
+        })
+      : await params.adapter.resolveProductIdentity(urlObj);
+
     const allowedFixtureHost = params.allowedFixtureOrigin
       ? new URL(params.allowedFixtureOrigin).host
       : undefined;
@@ -80,6 +112,7 @@ export class ExtractionOrchestrator {
         this.sessionManager.startSession({
           scrapingJobId: params.scrapingJobId,
           allowedFixtureHost,
+          diagnostics: diag,
         }),
       spans,
     );
@@ -89,27 +122,61 @@ export class ExtractionOrchestrator {
     let failureReason: string | undefined;
 
     try {
-      this.sessionManager.updateState(sessionId, 'NAVIGATING');
+      this.sessionManager.updateState(sessionId, 'NAVIGATING', diag);
       const navStart = Date.now();
       const initialNav = await traceBrowserOperation(
         'page.goto.product',
-        () =>
-          NavigationGuard.safeGoto(session.page, params.targetUrl, {
-            timeoutMs: this.config.pageTimeoutMs,
-            allowedFixtureOrigin: params.allowedFixtureOrigin,
-          }),
+        async () => {
+          const navExec = async () => {
+            try {
+              return await NavigationGuard.safeGoto(session.page, params.targetUrl, {
+                timeoutMs: this.config.pageTimeoutMs,
+                allowedFixtureOrigin: params.allowedFixtureOrigin,
+              });
+            } catch (err) {
+              throw classifyNavigationError(err);
+            }
+          };
+          return diag ? diag.runStage('initial_navigation', navExec) : navExec();
+        },
         spans,
       );
       metrics.record({ navigationMs: Date.now() - navStart });
 
-      RedirectGuard.validateLandedUrl(params.targetUrl, initialNav.landedUrl, {
-        allowedFixtureOrigin: params.allowedFixtureOrigin,
-      });
+      if (diag) {
+        await diag.runStage('final_landed_url', () =>
+          RedirectGuard.validateLandedUrl(params.targetUrl, initialNav.landedUrl, {
+            allowedFixtureOrigin: params.allowedFixtureOrigin,
+          }),
+        );
+      } else {
+        RedirectGuard.validateLandedUrl(params.targetUrl, initialNav.landedUrl, {
+          allowedFixtureOrigin: params.allowedFixtureOrigin,
+        });
+      }
+
+      const initialTitle = diag
+        ? await diag.runStage('final_page_title', async () => {
+            const title = await session.page.title();
+            diag.setLandingMetadata(initialNav.landedUrl, title);
+            return title;
+          })
+        : await session.page.title();
 
       const initialPageCheck = await params.adapter.detectPageType(
         session.page,
         initialNav.statusCode,
       );
+
+      diag?.setPageClassification({
+        page_type: initialPageCheck.pageType,
+        blocked: initialPageCheck.blocked,
+        http_status: initialPageCheck.httpStatus ?? initialNav.statusCode ?? null,
+        landed_url_redacted: redactSensitiveUrl(initialNav.landedUrl),
+        page_title: initialPageCheck.title ?? initialTitle,
+        evidence:
+          initialPageCheck.evidence ?? (initialPageCheck.reason ? [initialPageCheck.reason] : []),
+      });
 
       if (initialPageCheck.blocked) {
         const code =
@@ -128,7 +195,7 @@ export class ExtractionOrchestrator {
         );
       }
 
-      this.sessionManager.updateState(sessionId, 'EXTRACTING');
+      this.sessionManager.updateState(sessionId, 'EXTRACTING', diag);
       const allowFallback = Boolean(this.config.modelName && this.config.modelApiKey);
 
       const baseContext = {
@@ -145,15 +212,29 @@ export class ExtractionOrchestrator {
 
       const product = await traceBrowserOperation(
         'adapter.extractProduct',
-        () => params.adapter.extractProduct(baseContext),
+        () =>
+          diag
+            ? diag.runStage('product_identity_detection', () =>
+                params.adapter.extractProduct(baseContext),
+              )
+            : params.adapter.extractProduct(baseContext),
         spans,
       );
 
-      // Navigate to dedicated review page if product page links to one
       let nextPageUrl: string | null =
         initialPageCheck.pageType === 'REVIEW_PAGE'
           ? initialNav.landedUrl
-          : await params.adapter.buildReviewsPageUrl(baseContext);
+          : diag
+            ? await diag.runStage('review_section_discovery', () =>
+                params.adapter.buildReviewsPageUrl(baseContext),
+              )
+            : await params.adapter.buildReviewsPageUrl(baseContext);
+
+      if (initialPageCheck.pageType === 'REVIEW_PAGE' && diag) {
+        diag.markStage('review_section_discovery', 'PASSED', {
+          details: { mode: 'already_on_review_page' },
+        });
+      }
 
       if (!nextPageUrl) {
         nextPageUrl = initialNav.landedUrl;
@@ -161,6 +242,7 @@ export class ExtractionOrchestrator {
 
       const maxPages = this.config.maxPagesPerJob;
       const targetReviews = Math.min(params.maxReviews, this.config.maxReviewsPerProduct);
+      let navigatedToReviews = false;
 
       for (let pageNumber = 1; pageNumber <= maxPages && nextPageUrl; pageNumber++) {
         if (params.isCancelled?.()) {
@@ -175,24 +257,48 @@ export class ExtractionOrchestrator {
 
         const currentLanded = await session.page.url();
         if (currentLanded !== nextPageUrl) {
-          this.sessionManager.updateState(sessionId, 'NAVIGATING');
+          navigatedToReviews = true;
+          this.sessionManager.updateState(sessionId, 'NAVIGATING', diag);
           const pNavStart = Date.now();
-          const navRes = await NavigationGuard.safeGoto(session.page, nextPageUrl, {
-            timeoutMs: this.config.pageTimeoutMs,
-            allowedFixtureOrigin: params.allowedFixtureOrigin,
-          });
+          const navRes = await (diag
+            ? diag.runStage('review_page_navigation', async () => {
+                try {
+                  return await NavigationGuard.safeGoto(session.page, nextPageUrl!, {
+                    timeoutMs: this.config.pageTimeoutMs,
+                    allowedFixtureOrigin: params.allowedFixtureOrigin,
+                  });
+                } catch (err) {
+                  throw classifyNavigationError(err);
+                }
+              })
+            : NavigationGuard.safeGoto(session.page, nextPageUrl, {
+                timeoutMs: this.config.pageTimeoutMs,
+                allowedFixtureOrigin: params.allowedFixtureOrigin,
+              }));
           metrics.record({ navigationMs: Date.now() - pNavStart });
 
           const check = await params.adapter.detectPageType(session.page, navRes.statusCode);
           if (check.blocked) {
+            diag?.setPageClassification({
+              page_type: check.pageType,
+              blocked: check.blocked,
+              http_status: check.httpStatus ?? navRes.statusCode ?? null,
+              landed_url_redacted: redactSensitiveUrl(navRes.landedUrl),
+              page_title: check.title ?? null,
+              evidence: check.evidence ?? (check.reason ? [check.reason] : []),
+            });
             throw new StagehandExtractionError(
               check.pageType === 'CAPTCHA' ? 'CAPTCHA_DETECTED' : 'ACCESS_DENIED',
               check.reason ?? `Blocked during pagination: ${check.pageType}`,
             );
           }
+        } else if (!navigatedToReviews && pageNumber === 1 && diag) {
+          diag.markStage('review_page_navigation', 'PASSED', {
+            details: { reusedCurrentPage: true },
+          });
         }
 
-        this.sessionManager.updateState(sessionId, 'EXTRACTING');
+        this.sessionManager.updateState(sessionId, 'EXTRACTING', diag);
         const pageCtx = {
           ...baseContext,
           currentUrl: await session.page.url(),
@@ -202,12 +308,15 @@ export class ExtractionOrchestrator {
 
         const extractedPage = await traceBrowserOperation(
           `strategy.extractPageReviews.${pageNumber}`,
-          () =>
-            ThreeStageExtractionStrategy.extractPageReviews({
-              adapter: params.adapter,
-              context: pageCtx,
-              metrics,
-            }),
+          () => {
+            const runExtract = () =>
+              ThreeStageExtractionStrategy.extractPageReviews({
+                adapter: params.adapter,
+                context: pageCtx,
+                metrics,
+              });
+            return diag ? diag.runStage('review_extraction', runExtract) : runExtract();
+          },
           spans,
         );
 
@@ -254,6 +363,17 @@ export class ExtractionOrchestrator {
         };
         checkpoints.push(checkpoint);
 
+        if (extractedPage.pageType === 'EMPTY_RESULTS' && diag) {
+          diag.setPageClassification({
+            page_type: 'EMPTY_RESULTS',
+            blocked: false,
+            http_status: initialNav.statusCode,
+            landed_url_redacted: redactSensitiveUrl(extractedPage.pageUrl),
+            page_title: initialTitle,
+            evidence: ['empty_reviews_marker_after_navigation'],
+          });
+        }
+
         if (params.onCheckpoint) {
           await params.onCheckpoint(checkpoint, acceptedForPage);
         }
@@ -263,6 +383,33 @@ export class ExtractionOrchestrator {
         }
 
         nextPageUrl = candidateNextUrl;
+      }
+
+      if (diag) {
+        const snap = metrics.snapshot();
+        diag.setReviewCounts(snap.reviewsExtracted, collectedReviews.length, invalidRecords.length);
+        if (invalidRecords.length > 0 && collectedReviews.length === 0) {
+          diag.markStage('schema_validation', 'FAILED', {
+            errorCode: 'EXTRACTION_VALIDATION_FAILED',
+            errorMessage: invalidRecords.map((r) => r.reason).join('; '),
+          });
+          diag.markStage('evidence_validation', 'SKIPPED');
+        } else {
+          diag.markStage('schema_validation', 'PASSED', {
+            details: { validCount: collectedReviews.length, rejectedCount: invalidRecords.length },
+          });
+          const missingEvidence = collectedReviews.some((r) => !r.evidence?.evidenceHash);
+          if (missingEvidence) {
+            diag.markStage('evidence_validation', 'FAILED', {
+              errorCode: 'EVIDENCE_MISSING',
+              errorMessage: 'One or more extracted reviews lacked evidence hashes.',
+            });
+          } else {
+            diag.markStage('evidence_validation', 'PASSED', {
+              details: { verifiedCount: collectedReviews.length },
+            });
+          }
+        }
       }
 
       return {
@@ -289,6 +436,10 @@ export class ExtractionOrchestrator {
           'RATE_LIMITED',
         ].includes(error.errorCode)
       ) {
+        diag?.recordPrimaryError(
+          checkpoints.length > 0 ? 'review_page_navigation' : 'initial_navigation',
+          error,
+        );
         return {
           scrapingJobId: params.scrapingJobId,
           browserSessionId: sessionId,
@@ -306,9 +457,10 @@ export class ExtractionOrchestrator {
           blockedReason: error.message,
         };
       }
+      diag?.recordPrimaryError('unknown', error);
       throw error;
     } finally {
-      await this.sessionManager.closeSession(sessionId, failureReason);
+      await this.sessionManager.closeSession(sessionId, failureReason, diag);
     }
   }
 }

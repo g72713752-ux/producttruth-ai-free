@@ -21,50 +21,79 @@ export interface PageAccessSignals {
   hasEmptyReviewsMarker?: boolean;
 }
 
+export interface PageClassificationResult {
+  pageType: MarketplacePageType;
+  blocked: boolean;
+  reason?: string;
+  evidence: string[];
+  title: string;
+  url: string;
+  httpStatus: number | null;
+}
+
 export class PageAccessDetector {
-  static classify(signals: PageAccessSignals): {
-    pageType: MarketplacePageType;
-    blocked: boolean;
-    reason?: string;
-  } {
+  static classify(signals: PageAccessSignals): PageClassificationResult {
     const lowerUrl = signals.url.toLowerCase();
     const lowerTitle = signals.title.toLowerCase();
     const lowerBody = signals.bodyText.toLowerCase();
+    const httpStatus = signals.httpStatus ?? null;
 
-    if (signals.httpStatus === 429 || lowerBody.includes('too many requests')) {
+    if (httpStatus === 429 || lowerBody.includes('too many requests')) {
+      const evidence = [
+        ...(httpStatus === 429 ? ['http_status=429'] : []),
+        ...(lowerBody.includes('too many requests') ? ['body_marker="too many requests"'] : []),
+      ];
       return {
         pageType: 'RATE_LIMITED',
         blocked: true,
         reason: 'Marketplace returned HTTP 429 or rate-limit warning.',
+        evidence,
+        title: signals.title,
+        url: signals.url,
+        httpStatus,
       };
     }
 
-    if (
-      lowerBody.includes('enter the characters you see below') ||
-      lowerBody.includes("sorry, we just need to make sure you're not a robot") ||
-      lowerBody.includes('type the characters you see in this image') ||
-      lowerTitle.includes('robot check') ||
-      lowerBody.includes('verify you are human') ||
-      lowerBody.includes('recaptcha') ||
-      lowerBody.includes('cf-turnstile')
-    ) {
+    const captchaMarkers = [
+      'enter the characters you see below',
+      "sorry, we just need to make sure you're not a robot",
+      'type the characters you see in this image',
+      'verify you are human',
+      'recaptcha',
+      'cf-turnstile',
+    ];
+    const matchedCaptcha = captchaMarkers.filter((m) => lowerBody.includes(m));
+    if (lowerTitle.includes('robot check')) matchedCaptcha.push('title="robot check"');
+
+    if (matchedCaptcha.length > 0) {
       return {
         pageType: 'CAPTCHA',
         blocked: true,
         reason: 'CAPTCHA or anti-bot verification challenge detected.',
+        evidence: matchedCaptcha.map((m) => `captcha_marker:${m}`),
+        title: signals.title,
+        url: signals.url,
+        httpStatus,
       };
     }
 
-    if (
-      signals.httpStatus === 403 ||
-      lowerTitle.includes('access denied') ||
-      lowerBody.includes('access to this page has been denied') ||
-      lowerBody.includes('you are blocked')
-    ) {
+    const deniedMarkers = [
+      ...(httpStatus === 403 ? ['http_status=403'] : []),
+      ...(lowerTitle.includes('access denied') ? ['title="access denied"'] : []),
+      ...(lowerBody.includes('access to this page has been denied')
+        ? ['body="access to this page has been denied"']
+        : []),
+      ...(lowerBody.includes('you are blocked') ? ['body="you are blocked"'] : []),
+    ];
+    if (deniedMarkers.length > 0) {
       return {
         pageType: 'ACCESS_DENIED',
         blocked: true,
         reason: 'Marketplace denied automated access (403 / Access Denied).',
+        evidence: deniedMarkers,
+        title: signals.title,
+        url: signals.url,
+        httpStatus,
       };
     }
 
@@ -73,10 +102,19 @@ export class PageAccessDetector {
       lowerUrl.includes('/account/login') ||
       (lowerBody.includes('sign in to continue') && !signals.hasReviewCards)
     ) {
+      const evidence = [
+        ...(lowerUrl.includes('/ap/signin') ? ['url_path="/ap/signin"'] : []),
+        ...(lowerUrl.includes('/account/login') ? ['url_path="/account/login"'] : []),
+        ...(lowerBody.includes('sign in to continue') ? ['body="sign in to continue"'] : []),
+      ];
       return {
         pageType: 'LOGIN_REQUIRED',
         blocked: true,
         reason: 'Marketplace requires authentication to view this page.',
+        evidence,
+        title: signals.title,
+        url: signals.url,
+        httpStatus,
       };
     }
 
@@ -90,38 +128,79 @@ export class PageAccessDetector {
         pageType: 'CONSENT_REQUIRED',
         blocked: true,
         reason: 'Cookie/privacy consent gate requires confirmation.',
+        evidence: ['body="cookie preferences"', 'body="accept cookies"'],
+        title: signals.title,
+        url: signals.url,
+        httpStatus,
       };
     }
 
     if (
-      (signals.httpStatus && signals.httpStatus >= 500) ||
-      signals.httpStatus === 404 ||
+      (httpStatus !== null && httpStatus >= 500) ||
+      httpStatus === 404 ||
       lowerTitle.includes('page not found') ||
       lowerBody.includes('looking for something?')
     ) {
       return {
         pageType: 'ERROR_PAGE',
         blocked: false,
-        reason: `Marketplace returned error page (status ${signals.httpStatus ?? 'unknown'}).`,
+        reason: `Marketplace returned error page (status ${httpStatus ?? 'unknown'}).`,
+        evidence: [
+          ...(httpStatus !== null ? [`http_status=${httpStatus}`] : []),
+          ...(lowerTitle.includes('page not found') ? ['title="page not found"'] : []),
+          ...(lowerBody.includes('looking for something?')
+            ? ['body="looking for something?"']
+            : []),
+        ],
+        title: signals.title,
+        url: signals.url,
+        httpStatus,
       };
     }
 
     if (signals.hasEmptyReviewsMarker && !signals.hasReviewCards) {
-      return { pageType: 'EMPTY_RESULTS', blocked: false };
+      return {
+        pageType: 'EMPTY_RESULTS',
+        blocked: false,
+        evidence: ['empty_reviews_marker=true', 'has_review_cards=false'],
+        title: signals.title,
+        url: signals.url,
+        httpStatus,
+      };
     }
 
-    if (
-      signals.hasReviewCards ||
-      lowerUrl.includes('product-reviews') ||
-      lowerUrl.includes('product-reviews')
-    ) {
-      return { pageType: 'REVIEW_PAGE', blocked: false };
+    if (signals.hasReviewCards || lowerUrl.includes('product-reviews')) {
+      return {
+        pageType: 'REVIEW_PAGE',
+        blocked: false,
+        evidence: [
+          ...(signals.hasReviewCards ? ['dom_review_cards=true'] : []),
+          ...(lowerUrl.includes('product-reviews') ? ['url_path="product-reviews"'] : []),
+        ],
+        title: signals.title,
+        url: signals.url,
+        httpStatus,
+      };
     }
 
     if (signals.hasProductSummary) {
-      return { pageType: 'PRODUCT_PAGE', blocked: false };
+      return {
+        pageType: 'PRODUCT_PAGE',
+        blocked: false,
+        evidence: ['dom_product_summary=true'],
+        title: signals.title,
+        url: signals.url,
+        httpStatus,
+      };
     }
 
-    return { pageType: 'UNKNOWN', blocked: false };
+    return {
+      pageType: 'UNKNOWN',
+      blocked: false,
+      evidence: ['no_recognized_product_review_or_block_markers'],
+      title: signals.title,
+      url: signals.url,
+      httpStatus,
+    };
   }
 }
