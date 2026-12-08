@@ -5,10 +5,11 @@ export const AMAZON_SELECTORS = {
   brand: '#bylineInfo, [data-testid="product-brand"]',
   averageRating: '[data-hook="rating-out-of-text"], #acrPopover',
   totalRatings: '#acrCustomerReviewText, [data-hook="total-review-count"]',
-  seeAllReviewsLink: '[data-hook="see-all-reviews-link-foot"], a[href*="/product-reviews/"]',
+  seeAllReviewsLink: '[data-hook="see-all-reviews-link-foot"]',
   reviewCard: '[data-hook="review"], div[id^="customer_review-"]',
-  reviewTitle: '[data-hook="review-title"], a.review-title',
-  reviewBody: '[data-hook="review-body"], span.review-text-content',
+  reviewTitle: '[data-hook="review-title"], [data-hook="reviewTitle"], a.review-title',
+  reviewBody:
+    '[data-hook="review-body"], [data-hook="reviewRichContentContainer"], [data-hook="reviewText"], span.review-text-content',
   reviewRating:
     '[data-hook="review-star-rating"], [data-hook="cmps-review-star-rating"], i.review-rating',
   reviewDate: '[data-hook="review-date"]',

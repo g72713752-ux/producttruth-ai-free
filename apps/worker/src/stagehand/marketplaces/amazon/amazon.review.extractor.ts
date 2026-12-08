@@ -34,14 +34,23 @@ export class AmazonReviewExtractor {
     pageTitle: string;
   }> {
     const raw = await context.page.evaluate((selectors) => {
-      const cards = Array.from(document.querySelectorAll(selectors.reviewCard));
+      const allCards = Array.from(document.querySelectorAll(selectors.reviewCard));
+      const nonCarouselCards = allCards.filter((c) => !c.id.startsWith('carouselModal_'));
+      const cards = nonCarouselCards.length > 0 ? nonCarouselCards : allCards;
       const extracted: AmazonDomReviewCard[] = [];
+
+      const cleanTeaserCopy = (rawText: string): string =>
+        rawText
+          .replace(/Brief content visible, double tap to read full content\./gi, '')
+          .replace(/Full content visible, double tap to read brief content\./gi, '')
+          .trim();
 
       for (const card of cards) {
         const idAttr = card.getAttribute('id') ?? '';
         const reviewId = idAttr.replace(/^customer_review-/, '').trim() || undefined;
         const titleText = (card.querySelector(selectors.reviewTitle)?.textContent ?? '').trim();
-        const bodyText = (card.querySelector(selectors.reviewBody)?.textContent ?? '').trim();
+        const bodyRaw = (card.querySelector(selectors.reviewBody)?.textContent ?? '').trim();
+        const bodyText = cleanTeaserCopy(bodyRaw);
         const ratingText = (card.querySelector(selectors.reviewRating)?.textContent ?? '').trim();
         const dateText = (card.querySelector(selectors.reviewDate)?.textContent ?? '').trim();
         const verifiedText = (
@@ -49,7 +58,7 @@ export class AmazonReviewExtractor {
         ).trim();
         const helpfulText = (card.querySelector(selectors.helpfulVotes)?.textContent ?? '').trim();
         const variantText = (card.querySelector(selectors.variant)?.textContent ?? '').trim();
-        const cardText = (card.textContent ?? '').trim();
+        const cardText = cleanTeaserCopy((card.textContent ?? '').trim());
 
         if (!bodyText && !titleText) continue;
 

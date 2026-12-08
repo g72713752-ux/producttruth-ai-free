@@ -9,12 +9,25 @@ export class FlipkartNavigation {
       return link?.href ?? null;
     }, FLIPKART_SELECTORS.allReviewsLink);
 
-    if (!href) {
+    let target = href;
+    if (!target) {
+      try {
+        const current = new URL(context.currentUrl);
+        if (current.pathname.includes('/p/')) {
+          current.pathname = current.pathname.replace('/p/', '/product-reviews/');
+          target = current.toString();
+        }
+      } catch {
+        return null;
+      }
+    }
+
+    if (!target) {
       return null;
     }
 
     try {
-      return UrlGuard.validateNavigationTarget(href, {
+      return UrlGuard.validateNavigationTarget(target, {
         allowedFixtureOrigin: context.allowedFixtureOrigin,
       }).toString();
     } catch {

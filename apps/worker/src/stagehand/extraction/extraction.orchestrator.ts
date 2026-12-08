@@ -278,15 +278,15 @@ export class ExtractionOrchestrator {
           metrics.record({ navigationMs: Date.now() - pNavStart });
 
           const check = await params.adapter.detectPageType(session.page, navRes.statusCode);
+          diag?.setPageClassification({
+            page_type: check.pageType,
+            blocked: check.blocked,
+            http_status: check.httpStatus ?? navRes.statusCode ?? null,
+            landed_url_redacted: redactSensitiveUrl(navRes.landedUrl),
+            page_title: check.title ?? initialTitle,
+            evidence: check.evidence ?? (check.reason ? [check.reason] : []),
+          });
           if (check.blocked) {
-            diag?.setPageClassification({
-              page_type: check.pageType,
-              blocked: check.blocked,
-              http_status: check.httpStatus ?? navRes.statusCode ?? null,
-              landed_url_redacted: redactSensitiveUrl(navRes.landedUrl),
-              page_title: check.title ?? null,
-              evidence: check.evidence ?? (check.reason ? [check.reason] : []),
-            });
             throw new StagehandExtractionError(
               check.pageType === 'CAPTCHA' ? 'CAPTCHA_DETECTED' : 'ACCESS_DENIED',
               check.reason ?? `Blocked during pagination: ${check.pageType}`,

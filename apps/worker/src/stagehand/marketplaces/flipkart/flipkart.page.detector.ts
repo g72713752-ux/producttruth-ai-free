@@ -4,8 +4,32 @@ import { FLIPKART_SELECTORS } from './flipkart.selectors.js';
 
 export class FlipkartPageDetector {
   static async detect(page: Page, httpStatus?: number | null) {
+    // Poll briefly up to 4s for live Flipkart React hydration on /product-reviews/ pages
+    const currentUrl = await page.url();
+    if (!currentUrl.startsWith('http://127.0.0.1') && currentUrl.includes('/product-reviews/')) {
+      const deadline = Date.now() + 4000;
+      while (Date.now() < deadline) {
+        const ready = await page.evaluate((selectors) => {
+          if (document.querySelectorAll(selectors.reviewCard).length > 0) return true;
+          if (document.querySelector(selectors.emptyReviewsMarker)) return true;
+          const body = document.body?.innerText ?? '';
+          return /Verified Purchase|Certified Buyer|Sign in to continue|verify you are human/i.test(
+            body,
+          );
+        }, FLIPKART_SELECTORS);
+        if (ready) break;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+
     const signals = await page.evaluate((selectors) => {
-      const hasReviewCards = document.querySelectorAll(selectors.reviewCard).length > 0;
+      const legacyCards = document.querySelectorAll(selectors.reviewCard).length;
+      const verifiedBadges = Array.from(document.querySelectorAll('*')).filter(
+        (el) =>
+          el.childElementCount === 0 &&
+          /^(Verified Purchase|Certified Buyer)$/i.test((el.textContent ?? '').trim()),
+      ).length;
+      const hasReviewCards = legacyCards > 0 || verifiedBadges > 0;
       const hasProductSummary = Boolean(document.querySelector(selectors.productTitle));
       const hasEmptyReviewsMarker = Boolean(document.querySelector(selectors.emptyReviewsMarker));
       return {
