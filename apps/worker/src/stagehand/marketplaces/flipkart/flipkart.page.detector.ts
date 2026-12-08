@@ -13,9 +13,10 @@ export class FlipkartPageDetector {
           if (document.querySelectorAll(selectors.reviewCard).length > 0) return true;
           if (document.querySelector(selectors.emptyReviewsMarker)) return true;
           const body = document.body?.innerText ?? '';
-          return /Verified Purchase|Certified Buyer|Sign in to continue|verify you are human/i.test(
-            body,
-          );
+          if (/Sign in to continue|verify you are human/i.test(body)) return true;
+          const hasVerified = /^(Verified Purchase|Certified Buyer)$/im.test(body);
+          const hasHydratedCard = /Helpful for \d+/i.test(body) || /^[1-5]\.\d$/m.test(body);
+          return hasVerified && hasHydratedCard;
         }, FLIPKART_SELECTORS);
         if (ready) break;
         await new Promise((r) => setTimeout(r, 250));
