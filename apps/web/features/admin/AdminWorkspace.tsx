@@ -330,7 +330,25 @@ export function AdminWorkspace({ activeSection }: { activeSection: AdminSection 
 
         {activeSection === 'system-health' && (
           <Card className="space-y-3">
-            <h2 className="text-base font-semibold">System Health Telemetry</h2>
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold">System &amp; Stagehand Browser Health</h2>
+              {Boolean(
+                health &&
+                typeof health === 'object' &&
+                'browser' in health &&
+                health.browser &&
+                typeof health.browser === 'object' &&
+                'healthy' in health.browser,
+              ) && (
+                <Badge
+                  tone={(health!.browser as { healthy: boolean }).healthy ? 'success' : 'danger'}
+                >
+                  {(health!.browser as { healthy: boolean }).healthy
+                    ? 'Browser Ready'
+                    : 'Browser Unhealthy'}
+                </Badge>
+              )}
+            </div>
             <pre className="overflow-auto rounded-lg bg-slate-950 p-4 text-xs text-slate-100">
               {JSON.stringify(health, null, 2)}
             </pre>

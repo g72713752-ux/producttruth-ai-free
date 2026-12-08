@@ -165,23 +165,26 @@ export class AdminController {
   }
 
   @Get('scraping')
-  @ApiOperation({ summary: 'Inspect scraping jobs, Actor runs, and webhook audit events' })
+  @ApiOperation({
+    summary: 'Inspect scraping jobs, Stagehand browser sessions, runs, and checkpoints',
+  })
   getScrapingMetadata() {
     const state = this.store.readLocalState();
     return {
       scrapingJobs: state.scrapingJobs,
       scrapingRuns: state.scrapingRuns,
-      webhookEvents: state.webhookEvents.map((w) => ({
-        id: w.id,
-        provider: w.provider,
-        eventId: w.event_id,
-        eventType: w.event_type,
-        actorRunId: w.actor_run_id,
-        signatureValid: w.signature_valid,
-        processed: w.processed,
-        errorMessage: w.error_message,
-        receivedAt: w.received_at,
+      browserSessions: state.browserSessions.map((s) => ({
+        id: s.id,
+        scrapingJobId: s.scraping_job_id,
+        browserProvider: s.browser_provider,
+        state: s.state,
+        startedAt: s.started_at,
+        lastActiveAt: s.last_active_at,
+        closedAt: s.closed_at,
+        failureReason: s.failure_reason,
       })),
+      browserRuns: state.browserRuns,
+      scrapingPageCheckpoints: state.scrapingPageCheckpoints,
     };
   }
 
@@ -229,15 +232,25 @@ export class AdminController {
   }
 
   @Get('system-health')
-  @ApiOperation({ summary: 'Get API, Queue, Database, and AI provider health snapshot' })
+  @ApiOperation({
+    summary: 'Get API, Queue, Database, Stagehand browser, and AI provider health snapshot',
+  })
   async getSystemHealth() {
     const aiHealth = await this.pipelineRunner.resolveAIProvider().healthCheck();
+    const browserHealth = await this.pipelineRunner.getBrowserHealth();
     return {
       api: { healthy: true, persistenceMode: this.store.config.PERSISTENCE_MODE },
       queue: { mode: this.store.config.QUEUE_MODE, healthy: true },
+      browser: browserHealth,
       ai: aiHealth,
       checkedAt: new Date().toISOString(),
     };
+  }
+
+  @Get('browser-health')
+  @ApiOperation({ summary: 'Get Stagehand browser provider and Chromium runtime health' })
+  async getBrowserHealth() {
+    return this.pipelineRunner.getBrowserHealth();
   }
 
   @Patch('quotas')

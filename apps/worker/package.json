@@ -3,13 +3,33 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "main": "./dist/main.js",
+  "exports": {
+    ".": {
+      "types": "./dist/main.d.ts",
+      "import": "./dist/main.js"
+    },
+    "./stagehand": {
+      "types": "./dist/stagehand/index.d.ts",
+      "import": "./dist/stagehand/index.js",
+      "require": "./dist/stagehand/index.cjs"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "stagehand": [
+        "./dist/stagehand/index.d.ts"
+      ]
+    }
+  },
   "scripts": {
     "dev": "tsx watch src/main.ts",
-    "build": "tsup src/main.ts --format esm --dts --clean",
+    "build": "tsup src/main.ts src/stagehand/index.ts --format esm,cjs --dts --clean",
     "start": "node dist/main.js",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@browserbasehq/stagehand": "4.5.0",
     "@producttruth/ai-contracts": "workspace:*",
     "@producttruth/config": "workspace:*",
     "@producttruth/database-types": "workspace:*",
@@ -20,7 +40,6 @@
     "@producttruth/validation": "workspace:*",
     "@sentry/node": "11.23.0",
     "@supabase/supabase-js": "2.120.0",
-    "apify-client": "3.0.0",
     "bullmq": "6.7.13",
     "ioredis": "6.1.1",
     "zod": "4.6.7"

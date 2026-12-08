@@ -58,13 +58,28 @@ export const EnvSchema = z.object({
   SUPABASE_JWT_SECRET: z.string().optional().default(''),
   DATABASE_URL: z.string().optional().default(''),
   REDIS_URL: z.string().default('redis://localhost:6379'),
-  SCRAPING_PROVIDER: z.enum(['fixture', 'apify']).default('fixture'),
-  APIFY_API_TOKEN: z.string().optional().default(''),
-  APIFY_AMAZON_ACTOR_ID: z.string().optional().default(''),
-  APIFY_FLIPKART_ACTOR_ID: z.string().optional().default(''),
-  APIFY_WEBHOOK_SECRET: z.string().optional().default(''),
-  APIFY_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(5000),
-  APIFY_MAX_RUN_DURATION_MS: z.coerce.number().int().positive().default(600000),
+  SCRAPING_PROVIDER: z.enum(['fixture', 'stagehand']).default('fixture'),
+  STAGEHAND_ENABLED: z.coerce.boolean().default(true),
+  STAGEHAND_BROWSER_PROVIDER: z.enum(['local', 'browserbase']).default('local'),
+  STAGEHAND_HEADLESS: z.coerce.boolean().default(true),
+  STAGEHAND_BROWSER_MAX_CONCURRENCY: z.coerce.number().int().positive().default(1),
+  STAGEHAND_BROWSER_START_TIMEOUT_MS: z.coerce.number().int().positive().default(45000),
+  STAGEHAND_PAGE_TIMEOUT_MS: z.coerce.number().int().positive().default(45000),
+  STAGEHAND_JOB_TIMEOUT_MS: z.coerce.number().int().positive().default(180000),
+  STAGEHAND_MAX_PAGES_PER_JOB: z.coerce.number().int().positive().default(10),
+  STAGEHAND_MAX_REVIEWS_PER_PRODUCT: z.coerce.number().int().positive().default(100),
+  STAGEHAND_MAX_RETRIES: z.coerce.number().int().min(0).max(5).default(3),
+  STAGEHAND_MODEL_PROVIDER: z.string().optional().default(''),
+  STAGEHAND_MODEL_NAME: z.string().optional().default(''),
+  STAGEHAND_MODEL_API_KEY: z.string().optional().default(''),
+  STAGEHAND_MODEL_BASE_URL: z.string().optional().default(''),
+  BROWSERBASE_API_KEY: z.string().optional().default(''),
+  BROWSERBASE_PROJECT_ID: z.string().optional().default(''),
+  CHROME_EXECUTABLE_PATH: z.string().optional().default(''),
+  RUN_LIVE_STAGEHAND_TESTS: z.coerce.boolean().default(false),
+  STAGEHAND_TEST_AMAZON_URL: z.string().optional().default(''),
+  STAGEHAND_TEST_FLIPKART_URL: z.string().optional().default(''),
+  STAGEHAND_LIVE_TEST_REVIEW_LIMIT: z.coerce.number().int().positive().default(5),
   AI_PROVIDER: z.enum(['mock', 'openai', 'tokenrouter', 'gemini']).default('mock'),
   AI_MODEL: z.string().default('deepseek/deepseek-v4.1-flash-1017-free'),
   OPENAI_API_KEY: z.string().optional().default(''),
@@ -102,12 +117,14 @@ export function hasLiveSupabaseConfig(config: AppConfig): boolean {
   );
 }
 
-export function hasLiveApifyConfig(config: AppConfig): boolean {
-  return Boolean(
-    config.SCRAPING_PROVIDER === 'apify' &&
-    config.APIFY_API_TOKEN &&
-    (config.APIFY_AMAZON_ACTOR_ID || config.APIFY_FLIPKART_ACTOR_ID),
-  );
+export function hasLiveStagehandConfig(config: AppConfig): boolean {
+  if (!config.STAGEHAND_ENABLED || config.SCRAPING_PROVIDER !== 'stagehand') {
+    return false;
+  }
+  if (config.STAGEHAND_BROWSER_PROVIDER === 'browserbase') {
+    return Boolean(config.BROWSERBASE_API_KEY);
+  }
+  return true;
 }
 
 export function hasLiveAIConfig(config: AppConfig): boolean {

@@ -40,6 +40,19 @@ const PIPELINE_STAGES: JobStatus[] = [
   'COMPLETED',
 ];
 
+const STAGE_DESCRIPTIONS: Record<string, string> = {
+  QUEUED: 'Waiting for background worker slot.',
+  VALIDATING: 'Validating marketplace URL, product identity, and quotas.',
+  SCRAPING:
+    'Collecting marketplace product metadata and verified review pages via Stagehand browser runtime.',
+  INGESTING: 'Persisting immutable raw review dataset snapshots.',
+  NORMALIZING: 'Normalizing review ratings, timestamps, and metadata.',
+  DEDUPLICATING: 'Computing duplicate and suspicious review pattern checks.',
+  ANALYZING: 'Extracting sentiment, aspects, and evidence-backed summaries.',
+  SCORING: 'Computing deterministic Truth Score v1.0.0 metrics.',
+  COMPLETED: 'Verified ProductTruth report ready.',
+};
+
 export default function JobProgressPage() {
   const params = useParams<{ jobId: string }>();
   const jobId = params.jobId;
@@ -113,6 +126,9 @@ export default function JobProgressPage() {
                 <span>Pipeline Progress</span>
                 <span>{job.progress}%</span>
               </div>
+              <p className="text-xs text-slate-500">
+                {STAGE_DESCRIPTIONS[job.status] ?? 'Executing pipeline stage...'}
+              </p>
               <div className="h-3 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
                 <div
                   className="h-full rounded-full bg-sky-600 transition-all"

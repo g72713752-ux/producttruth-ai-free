@@ -4,7 +4,6 @@ import {
   BadRequestException,
   Body,
   Controller,
-  Delete,
   ForbiddenException,
   Get,
   Header,
@@ -12,7 +11,6 @@ import {
   Param,
   Post,
   Res,
-  ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -20,7 +18,6 @@ import type { Response } from 'express';
 import { z } from 'zod';
 import { MarketplaceResolutionError, MarketplaceResolver } from '@producttruth/scraping-contracts';
 import { AuthGuard, CurrentUser } from '../auth/auth.guards';
-import { encryptSecret } from '../common/crypto';
 import { DataStoreService } from '../common/data-store.service';
 import type { AuthUserContext } from '../common/data-store.types';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
@@ -29,18 +26,13 @@ import { BudgetQuotaService } from '../scraping/budget-quota.service';
 
 export const DataLabScrapeSchema = z.object({
   url: z.string().trim().min(10).max(2048),
-  mode: z.enum(['sample', 'standard', 'byok']).default('sample'),
+  mode: z.enum(['sample', 'standard']).default('sample'),
   reviewLimit: z.number().int().min(10).max(100).default(20),
 });
 
 export const ExportDatasetSchema = z.object({
   datasetId: z.string().min(1),
   format: z.enum(['json', 'csv']).default('json'),
-});
-
-export const SaveApifyByokSchema = z.object({
-  apiToken: z.string().trim().min(12).max(256),
-  consentAccepted: z.literal(true),
 });
 
 function resolveRepoFile(relativePath: string): string | null {
@@ -88,18 +80,16 @@ export class DataLabController {
   ) {}
 
   @Get('quota')
-  @ApiOperation({ summary: 'Get Data Lab free scraping quota, global budget, and BYOK status' })
+  @ApiOperation({
+    summary: 'Get Data Lab free scraping quota, global budget, and Stagehand runtime status',
+  })
   getQuota(@CurrentUser() user: AuthUserContext) {
     const snapshot = this.budgetQuota.getQuotaSnapshot(user.userId);
-    const byok = this.store
-      .readLocalState()
-      .apiCredentials.find((c) => c.user_id === user.userId && c.provider === 'apify');
-
     return {
       ...snapshot,
-      byokConfigured: Boolean(byok),
-      byokMaskedHint: byok?.masked_hint ?? null,
-      encryptionAvailable: Boolean(this.store.config.CREDENTIALS_ENCRYPTION_KEY),
+      scrapingProvider: this.store.config.SCRAPING_PROVIDER,
+      browserProvider: this.store.config.STAGEHAND_BROWSER_PROVIDER,
+      stagehandEnabled: this.store.config.STAGEHAND_ENABLED,
     };
   }
 
@@ -315,60 +305,5 @@ export class DataLabController {
     res.setHeader('Content-Type', item.mimeType);
     res.setHeader('Content-Disposition', `attachment; filename="${item.filename}"`);
     res.send(item.content);
-  }
-
-  @Post('credentials/apify')
-  @ApiOperation({ summary: 'Store encrypted BYOK Apify credential with explicit user consent' })
-  saveApifyCredential(
-    @CurrentUser() user: AuthUserContext,
-    @Body(new ZodValidationPipe(SaveApifyByokSchema)) body: z.infer<typeof SaveApifyByokSchema>,
-  ) {
-    const encKey = this.store.config.CREDENTIALS_ENCRYPTION_KEY;
-    if (!encKey) {
-      throw new ServiceUnavailableException({
-        errorCode: 'BYOK_ENCRYPTION_KEY_UNCONFIGURED',
-        message:
-          'Server CREDENTIALS_ENCRYPTION_KEY is not configured; BYOK storage is disabled until encryption keys are provisioned.',
-      });
-    }
-
-    const encrypted = encryptSecret(body.apiToken, encKey);
-    const now = new Date().toISOString();
-
-    this.store.mutateLocalState((s) => {
-      s.apiCredentials = s.apiCredentials.filter(
-        (c) => !(c.user_id === user.userId && c.provider === 'apify'),
-      );
-      s.apiCredentials.push({
-        id: this.store.newId(),
-        user_id: user.userId,
-        provider: 'apify',
-        encrypted_credential: encrypted.encryptedCredential,
-        key_iv: encrypted.keyIv,
-        key_tag: encrypted.keyTag,
-        masked_hint: encrypted.maskedHint,
-        consent_granted_at: now,
-        last_used_at: null,
-        created_at: now,
-      });
-    });
-
-    return {
-      provider: 'apify',
-      configured: true,
-      maskedHint: encrypted.maskedHint,
-      consentGrantedAt: now,
-    };
-  }
-
-  @Delete('credentials/apify')
-  @ApiOperation({ summary: 'Delete stored BYOK Apify credential' })
-  deleteApifyCredential(@CurrentUser() user: AuthUserContext) {
-    this.store.mutateLocalState((s) => {
-      s.apiCredentials = s.apiCredentials.filter(
-        (c) => !(c.user_id === user.userId && c.provider === 'apify'),
-      );
-    });
-    return { deleted: true };
   }
 }

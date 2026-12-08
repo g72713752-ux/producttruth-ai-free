@@ -4,6 +4,9 @@ import type {
   AssistantConversationRow,
   AssistantMessageRow,
   AuditLogRow,
+  BrowserEventRow,
+  BrowserRunRow,
+  BrowserSessionRow,
   DataLabUsageRow,
   DatasetRow,
   ProductAspectSummaryRow,
@@ -15,11 +18,13 @@ import type {
   RawDatasetFileRow,
   ReviewAnalysisRow,
   ReviewAspectRow,
+  ReviewExtractionAttemptRow,
   ReviewQualityCheckRow,
   ReviewRow,
   SavedProductRow,
   ScoreSnapshotRow,
   ScrapingJobRow,
+  ScrapingPageCheckpointRow,
   ScrapingRunRow,
   TruthScoreRow,
   UsageLedgerRow,
@@ -42,6 +47,11 @@ export interface LocalDatabaseState {
   analysisJobs: AnalysisJobRow[];
   scrapingJobs: ScrapingJobRow[];
   scrapingRuns: ScrapingRunRow[];
+  browserSessions: BrowserSessionRow[];
+  browserRuns: BrowserRunRow[];
+  browserEvents: BrowserEventRow[];
+  scrapingPageCheckpoints: ScrapingPageCheckpointRow[];
+  reviewExtractionAttempts: ReviewExtractionAttemptRow[];
   webhookEvents: WebhookEventRow[];
   rawDatasetFiles: RawDatasetFileRow[];
   reviews: ReviewRow[];

@@ -43,6 +43,9 @@
   "pnpm": {
     "onlyBuiltDependencies": [
       "esbuild"
-    ]
+    ],
+    "overrides": {
+      "zod": "4.6.7"
+    }
   }
 }

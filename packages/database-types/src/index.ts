@@ -82,8 +82,94 @@ export type ScrapingJobRow = {
   status: string;
   requested_limit: number;
   idempotency_key: string;
+  browser_provider?: string | null;
+  current_page_number?: number;
+  failed_review_count?: number;
+  blocked_reason?: string | null;
+  stagehand_version?: string | null;
   created_at: string;
   updated_at: string;
+};
+
+export type BrowserSessionRow = {
+  id: string;
+  scraping_job_id: string;
+  browser_provider: 'local' | 'browserbase';
+  provider_session_id: string | null;
+  state:
+    | 'CREATED'
+    | 'STARTING'
+    | 'READY'
+    | 'NAVIGATING'
+    | 'EXTRACTING'
+    | 'CLOSING'
+    | 'CLOSED'
+    | 'FAILED'
+    | 'EXPIRED';
+  started_at: string;
+  last_active_at: string;
+  closed_at: string | null;
+  failure_reason: string | null;
+  created_at: string;
+};
+
+export type BrowserRunRow = {
+  id: string;
+  scraping_job_id: string;
+  browser_session_id: string | null;
+  marketplace: string;
+  adapter_version: string;
+  extraction_version: string;
+  status: string;
+  pages_processed: number;
+  reviews_extracted: number;
+  reviews_validated: number;
+  browser_startup_ms: number;
+  navigation_ms: number;
+  extract_ms: number;
+  observe_ms: number;
+  model_tokens_total: number;
+  blocked_reason: string | null;
+  created_at: string;
+};
+
+export type BrowserEventRow = {
+  id: string;
+  browser_session_id: string;
+  scraping_job_id: string;
+  event_type: string;
+  page_url: string | null;
+  details: Json;
+  created_at: string;
+};
+
+export type ScrapingPageCheckpointRow = {
+  id: string;
+  scraping_job_id: string;
+  marketplace: string;
+  page_number: number;
+  page_url: string;
+  next_page_url: string | null;
+  page_fingerprint: string;
+  reviews_collected: number;
+  page_status: 'COMPLETED' | 'EMPTY' | 'BLOCKED' | 'FAILED';
+  last_processed_at: string;
+  created_at: string;
+};
+
+export type ReviewExtractionAttemptRow = {
+  id: string;
+  scraping_job_id: string;
+  page_number: number;
+  extraction_method: 'DOM_SELECTOR' | 'STAGEHAND_OBSERVE_EXTRACT' | 'STAGEHAND_EXTRACT';
+  used_fallback: boolean;
+  raw_candidate_count: number;
+  valid_candidate_count: number;
+  rejected_candidate_count: number;
+  tokens_used: number;
+  duration_ms: number;
+  error_code: string | null;
+  created_at: string;
 };
 
 export type ScrapingRunRow = {
@@ -384,6 +470,11 @@ export type Database = {
       analysis_jobs: TableDef<AnalysisJobRow>;
       scraping_jobs: TableDef<ScrapingJobRow>;
       scraping_runs: TableDef<ScrapingRunRow>;
+      browser_sessions: TableDef<BrowserSessionRow>;
+      browser_runs: TableDef<BrowserRunRow>;
+      browser_events: TableDef<BrowserEventRow>;
+      scraping_page_checkpoints: TableDef<ScrapingPageCheckpointRow>;
+      review_extraction_attempts: TableDef<ReviewExtractionAttemptRow>;
       webhook_events: TableDef<WebhookEventRow>;
       raw_dataset_files: TableDef<RawDatasetFileRow>;
       reviews: TableDef<ReviewRow>;

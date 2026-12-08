@@ -16,6 +16,11 @@ function createInitialState(config: AppConfig): LocalDatabaseState {
     analysisJobs: [],
     scrapingJobs: [],
     scrapingRuns: [],
+    browserSessions: [],
+    browserRuns: [],
+    browserEvents: [],
+    scrapingPageCheckpoints: [],
+    reviewExtractionAttempts: [],
     webhookEvents: [],
     rawDatasetFiles: [],
     reviews: [],
@@ -85,11 +90,12 @@ function createInitialState(config: AppConfig): LocalDatabaseState {
       },
       {
         providerType: 'scraping',
-        providerName: 'apify',
-        enabled: config.SCRAPING_PROVIDER === 'apify',
+        providerName: 'stagehand',
+        enabled: config.SCRAPING_PROVIDER === 'stagehand',
         configJson: {
-          amazonActorId: config.APIFY_AMAZON_ACTOR_ID ? '[CONFIGURED]' : '',
-          flipkartActorId: config.APIFY_FLIPKART_ACTOR_ID ? '[CONFIGURED]' : '',
+          browserProvider: config.STAGEHAND_BROWSER_PROVIDER,
+          headless: config.STAGEHAND_HEADLESS,
+          maxConcurrency: config.STAGEHAND_BROWSER_MAX_CONCURRENCY,
         },
       },
       {

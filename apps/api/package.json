@@ -21,6 +21,7 @@
     "@producttruth/scraping-contracts": "workspace:*",
     "@producttruth/shared-contracts": "workspace:*",
     "@producttruth/validation": "workspace:*",
+    "@producttruth/worker": "workspace:*",
     "@sentry/node": "11.23.0",
     "@supabase/supabase-js": "2.120.0",
     "bullmq": "6.7.13",

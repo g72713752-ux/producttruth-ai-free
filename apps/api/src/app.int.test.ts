@@ -1,5 +1,4 @@
 import 'reflect-metadata';
-import { randomBytes } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
@@ -19,9 +18,9 @@ describe('ProductTruth AI API Integration Suite', () => {
     process.env.PERSISTENCE_MODE = 'local-memory';
     process.env.QUEUE_MODE = 'in-memory';
     process.env.SCRAPING_PROVIDER = 'fixture';
+    process.env.STAGEHAND_ENABLED = 'true';
+    process.env.STAGEHAND_BROWSER_PROVIDER = 'local';
     process.env.AI_PROVIDER = 'mock';
-    process.env.APIFY_WEBHOOK_SECRET = 'test-webhook-secret-12345';
-    process.env.CREDENTIALS_ENCRYPTION_KEY = randomBytes(32).toString('hex');
 
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
@@ -268,14 +267,13 @@ describe('ProductTruth AI API Integration Suite', () => {
       .set('Authorization', `Bearer ${user2.accessToken}`)
       .expect(403);
 
-    // BYOK Apify credential encryption & masking
-    const byokRes = await request(http)
-      .post('/api/v1/data-lab/credentials/apify')
+    // Verify Data Lab quota reports Stagehand runtime metadata safely
+    const quotaRes = await request(http)
+      .get('/api/v1/data-lab/quota')
       .set('Authorization', `Bearer ${user1.accessToken}`)
-      .send({ apiToken: 'apify_api_secret_token_987654321', consentAccepted: true })
-      .expect(201);
-    expect(byokRes.body.maskedHint).toBe('apif...4321');
-    expect(JSON.stringify(byokRes.body)).not.toContain('987654321');
+      .expect(200);
+    expect(quotaRes.body.browserProvider).toBe('local');
+    expect(quotaRes.body.stagehandEnabled).toBe(true);
 
     // Admin kill switch blocks live standard scraping while keeping sample mode active
     await request(http)
@@ -305,19 +303,23 @@ describe('ProductTruth AI API Integration Suite', () => {
       .expect(201);
   });
 
-  it('rejects invalid Apify webhooks and deduplicates valid repeated webhooks', async () => {
+  it('exposes Stagehand browser health on /health and admin /browser-health without leaking secrets', async () => {
     const http = app.getHttpServer();
+    const admin = authService.localSignUp({
+      email: 'health-admin@example.com',
+      password: 'AdminPassword123!',
+      role: 'admin',
+    });
 
-    await request(http)
-      .post('/api/v1/webhooks/apify')
-      .set('x-apify-webhook-secret', 'wrong')
-      .send({})
-      .expect(401);
+    const healthRes = await request(http).get('/api/v1/health').expect(200);
+    expect(healthRes.body.browserProvider).toBe('local');
+    expect(healthRes.body.stagehandEnabled).toBe(true);
 
-    await request(http)
-      .post('/api/v1/webhooks/apify')
-      .set('x-apify-webhook-secret', 'test-webhook-secret-12345')
-      .send({ eventType: 'UNKNOWN_EVENT' })
-      .expect(400);
+    const browserHealthRes = await request(http)
+      .get('/api/v1/admin/browser-health')
+      .set('Authorization', `Bearer ${admin.accessToken}`)
+      .expect(200);
+    expect(browserHealthRes.body.healthy).toBe(true);
+    expect(browserHealthRes.body.browserProvider).toBe('local');
   });
 });

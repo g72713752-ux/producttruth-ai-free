@@ -162,8 +162,8 @@ export default function LandingPage() {
             <Database className="h-6 w-6 text-amber-600" />
             <h3 className="font-semibold">ProductTruth Data Lab</h3>
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              Explore sample datasets without API keys, run quota-controlled live scraping, or
-              connect encrypted BYOK Apify credentials.
+              Explore sample datasets without API keys or run quota-controlled Stagehand browser
+              collection with full provenance exports.
             </p>
           </Card>
         </section>
@@ -184,12 +184,12 @@ export default function LandingPage() {
               </div>
               <div>
                 <h3 className="font-semibold">
-                  Can I test the platform without Apify or OpenAI keys?
+                  Can I test the platform without external AI or cloud browser keys?
                 </h3>
                 <p className="text-slate-600 dark:text-slate-400">
                   Yes. Sample Mode in both the Analyzer and Data Lab runs the complete
                   normalization, quality, intelligence, and scoring pipeline on labeled fixture
-                  datasets.
+                  datasets, and Stagehand supports local Chromium execution.
                 </p>
               </div>
             </div>
@@ -205,8 +205,8 @@ export default function LandingPage() {
               </div>
               <h2 className="text-2xl font-bold">Create your ProductTruth AI account</h2>
               <p className="text-sm text-slate-300">
-                Run sample analyses immediately or configure live Apify &amp; AI providers for
-                production intelligence.
+                Run sample analyses immediately or configure Stagehand browser scraping &amp; AI
+                providers for production intelligence.
               </p>
             </div>
             <div className="flex items-center gap-3">

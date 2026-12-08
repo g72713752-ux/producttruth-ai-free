@@ -24,7 +24,7 @@ const DATA_LAB_TABS: Array<{ id: DataLabTab; href: string; label: string }> = [
   { id: 'playground', href: '/data-lab/playground', label: 'Playground' },
   { id: 'history', href: '/data-lab/history', label: 'History' },
   { id: 'exports', href: '/data-lab/exports', label: 'Exports' },
-  { id: 'settings', href: '/data-lab/settings', label: 'BYOK Settings' },
+  { id: 'settings', href: '/data-lab/settings', label: 'Runtime Settings' },
 ];
 
 interface DatasetSummary {
@@ -52,9 +52,9 @@ interface QuotaInfo {
   globalBudgetUsd: number;
   globalSpendTodayUsd: number;
   killSwitchEnabled: boolean;
-  byokConfigured: boolean;
-  byokMaskedHint: string | null;
-  encryptionAvailable: boolean;
+  scrapingProvider: string;
+  browserProvider: 'local' | 'browserbase';
+  stagehandEnabled: boolean;
 }
 
 export function DataLabWorkspace({ activeTab }: { activeTab: DataLabTab }) {
@@ -68,15 +68,12 @@ export function DataLabWorkspace({ activeTab }: { activeTab: DataLabTab }) {
   const [previewFormat, setPreviewFormat] = useState<'json' | 'csv'>('json');
   const [searchFilter, setSearchFilter] = useState('');
   const [scrapeUrl, setScrapeUrl] = useState('https://www.amazon.in/dp/B09XS7JWHH');
-  const [scrapeMode, setScrapeMode] = useState<'sample' | 'standard' | 'byok'>('sample');
+  const [scrapeMode, setScrapeMode] = useState<'sample' | 'standard'>('sample');
   const [scrapeLimit, setScrapeLimit] = useState(20);
   const [scrapeStatus, setScrapeStatus] = useState<string | null>(null);
   const [history, setHistory] = useState<{
     jobs: Array<{ id: string; mode: string; status: string; progress: number; created_at: string }>;
   }>({ jobs: [] });
-  const [byokToken, setByokToken] = useState('');
-  const [byokConsent, setByokConsent] = useState(false);
-  const [byokMessage, setByokMessage] = useState<string | null>(null);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -138,30 +135,6 @@ export function DataLabWorkspace({ activeTab }: { activeTab: DataLabTab }) {
     setExportMessage(`Exported ${res.filename}`);
   }
 
-  async function handleSaveByok(e: React.FormEvent) {
-    e.preventDefault();
-    setByokMessage(null);
-    try {
-      const res = await apiFetch<{ maskedHint: string }>('/data-lab/credentials/apify', {
-        method: 'POST',
-        body: JSON.stringify({ apiToken: byokToken, consentAccepted: byokConsent }),
-      });
-      setByokToken('');
-      setByokMessage(`Saved encrypted Apify key (${res.maskedHint}).`);
-      const q = await apiFetch<QuotaInfo>('/data-lab/quota');
-      setQuota(q);
-    } catch (err) {
-      setByokMessage(err instanceof Error ? err.message : 'Failed to store credential');
-    }
-  }
-
-  async function handleDeleteByok() {
-    await apiFetch('/data-lab/credentials/apify', { method: 'DELETE' });
-    const q = await apiFetch<QuotaInfo>('/data-lab/quota');
-    setQuota(q);
-    setByokMessage('BYOK Apify credential deleted.');
-  }
-
   const filteredRecords = (datasetPreview?.records ?? []).filter((r) =>
     searchFilter ? JSON.stringify(r).toLowerCase().includes(searchFilter.toLowerCase()) : true,
   );
@@ -172,8 +145,8 @@ export function DataLabWorkspace({ activeTab }: { activeTab: DataLabTab }) {
         <div>
           <h1 className="text-2xl font-bold">ProductTruth Data Lab</h1>
           <p className="text-sm text-slate-500">
-            Explore explicitly labeled sample datasets, test quota-controlled live scraping, or
-            connect an encrypted BYOK Apify credential.
+            Explore explicitly labeled sample datasets or run quota-controlled Stagehand browser
+            collection with full export provenance.
           </p>
         </div>
 
@@ -192,7 +165,7 @@ export function DataLabWorkspace({ activeTab }: { activeTab: DataLabTab }) {
             <Card>
               <div className="text-xs text-slate-500">Mode 1: Sample Data</div>
               <div className="mt-1 font-semibold text-emerald-600">Always Available</div>
-              <div className="text-xs text-slate-500">No external API keys required</div>
+              <div className="text-xs text-slate-500">No external keys or Chromium needed</div>
             </Card>
             <Card>
               <div className="text-xs text-slate-500">Mode 2: Free Live Quota</div>
@@ -205,13 +178,11 @@ export function DataLabWorkspace({ activeTab }: { activeTab: DataLabTab }) {
               </div>
             </Card>
             <Card>
-              <div className="text-xs text-slate-500">Mode 3: BYOK Apify</div>
+              <div className="text-xs text-slate-500">Browser Engine: Stagehand V4</div>
               <div className="mt-1 font-semibold">
-                {quota.byokConfigured ? `Connected (${quota.byokMaskedHint})` : 'Not Connected'}
+                {quota.stagehandEnabled ? `Enabled (${quota.browserProvider})` : 'Disabled'}
               </div>
-              <div className="text-xs text-slate-500">
-                Encryption: {quota.encryptionAvailable ? 'AES-256-GCM Ready' : 'Key Unconfigured'}
-              </div>
+              <div className="text-xs text-slate-500">Provider: {quota.scrapingProvider}</div>
             </Card>
             <Card>
               <div className="text-xs text-slate-500">Global Kill Switch</div>
@@ -268,12 +239,11 @@ export function DataLabWorkspace({ activeTab }: { activeTab: DataLabTab }) {
               />
               <select
                 value={scrapeMode}
-                onChange={(e) => setScrapeMode(e.target.value as 'sample' | 'standard' | 'byok')}
+                onChange={(e) => setScrapeMode(e.target.value as 'sample' | 'standard')}
                 className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
               >
                 <option value="sample">Sample Mode</option>
-                <option value="standard">Free Live Scraping</option>
-                <option value="byok">BYOK Apify</option>
+                <option value="standard">Live Stagehand Collection</option>
               </select>
               <Button type="submit">Run Pipeline</Button>
             </form>
@@ -354,40 +324,30 @@ export function DataLabWorkspace({ activeTab }: { activeTab: DataLabTab }) {
 
         {activeTab === 'settings' && (
           <Card className="space-y-4">
-            <h2 className="text-lg font-semibold">Bring Your Own Apify Account (BYOK)</h2>
+            <h2 className="text-lg font-semibold">Stagehand Browser Runtime Configuration</h2>
             <p className="text-xs text-slate-500">
-              Credentials are encrypted server-side with AES-256-GCM, masked in all responses, and
-              restricted strictly to approved ProductTruth Actors.
+              Live collection runs through server-managed Stagehand V4 browser sessions with SSRF
+              protection, outbound domain allowlisting, and strict review evidence validation. No
+              browser credentials are stored or exposed in client state.
             </p>
-            <form onSubmit={handleSaveByok} className="space-y-3">
-              <Input
-                type="password"
-                value={byokToken}
-                onChange={(e) => setByokToken(e.target.value)}
-                placeholder="apify_api_..."
-                required
-              />
-              <label className="flex items-center gap-2 text-xs">
-                <input
-                  type="checkbox"
-                  checked={byokConsent}
-                  onChange={(e) => setByokConsent(e.target.checked)}
-                />
-                I consent to encrypted server-side storage and approved Actor execution on my Apify
-                account.
-              </label>
-              <div className="flex gap-2">
-                <Button type="submit" disabled={!byokConsent || !byokToken}>
-                  Save Encrypted Token
-                </Button>
-                {quota?.byokConfigured && (
-                  <Button type="button" variant="danger" onClick={handleDeleteByok}>
-                    Disconnect Credential
-                  </Button>
-                )}
+            {quota && (
+              <div className="grid gap-3 rounded-lg bg-slate-50 p-4 text-xs dark:bg-slate-900 sm:grid-cols-3">
+                <div>
+                  <div className="text-slate-500">Scraping Provider</div>
+                  <div className="font-semibold uppercase">{quota.scrapingProvider}</div>
+                </div>
+                <div>
+                  <div className="text-slate-500">Browser Mode</div>
+                  <div className="font-semibold uppercase">{quota.browserProvider}</div>
+                </div>
+                <div>
+                  <div className="text-slate-500">Stagehand Status</div>
+                  <div className="font-semibold">
+                    {quota.stagehandEnabled ? 'Enabled' : 'Disabled'}
+                  </div>
+                </div>
               </div>
-              {byokMessage && <p className="text-xs text-sky-600">{byokMessage}</p>}
-            </form>
+            )}
           </Card>
         )}
       </div>

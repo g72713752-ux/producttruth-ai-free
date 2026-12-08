@@ -16,7 +16,7 @@ interface ResolvedInfo {
 export default function AnalyzePage() {
   const router = useRouter();
   const [url, setUrl] = useState('https://www.amazon.in/dp/B09XS7JWHH');
-  const [mode, setMode] = useState<'sample' | 'standard' | 'byok'>('sample');
+  const [mode, setMode] = useState<'sample' | 'standard'>('sample');
   const [reviewLimit, setReviewLimit] = useState(22);
   const [resolved, setResolved] = useState<ResolvedInfo | null>(null);
   const [resolveError, setResolveError] = useState<string | null>(null);
@@ -109,15 +109,16 @@ export default function AnalyzePage() {
                   id="analysis-mode"
                   value={mode}
                   onChange={(e) => {
-                    const m = e.target.value as 'sample' | 'standard' | 'byok';
+                    const m = e.target.value as 'sample' | 'standard';
                     setMode(m);
                     if (m === 'standard' && reviewLimit > 20) setReviewLimit(20);
                   }}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
                 >
-                  <option value="sample">Sample Mode (Labeled Fixtures — No Credits)</option>
-                  <option value="standard">Free Live Mode (Quota Protected)</option>
-                  <option value="byok">BYOK Apify Account</option>
+                  <option value="sample">Sample Mode (Labeled Fixtures — No Live Browser)</option>
+                  <option value="standard">
+                    Live Browser Collection (Stagehand — Quota Protected)
+                  </option>
                 </select>
               </div>
 

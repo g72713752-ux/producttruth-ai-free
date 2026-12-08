@@ -7,8 +7,8 @@
 Monorepo managed with `pnpm` workspaces (`pnpm@10.34.7`):
 
 - `apps/web` — Next.js + React + Tailwind CSS customer, Data Lab, and admin web application
-- `apps/api` — NestJS REST API + OpenAPI/Swagger + webhook receiver + RBAC
-- `apps/worker` — BullMQ asynchronous background worker for scraping, ingestion, normalization, deduplication, AI analysis, and scoring
+- `apps/api` — NestJS REST API + OpenAPI/Swagger + RBAC
+- `apps/worker` — BullMQ asynchronous background worker with Stagehand V4 browser scraping, ingestion, normalization, deduplication, AI analysis, and scoring
 - `packages/shared-contracts` — Canonical enums, job state machine, and DTO contracts
 - `packages/database-types` — Generated Supabase PostgreSQL TypeScript types
 - `packages/validation` — Shared Zod schemas for external boundaries
@@ -51,7 +51,7 @@ Monorepo managed with `pnpm` workspaces (`pnpm@10.34.7`):
 
 - **Local Redis**: `docker compose up -d`
 - **Local Supabase**: `pnpm supabase:start` / `pnpm db:reset` / `pnpm db:types`
-- **Live Scraping**: Configure `SCRAPING_PROVIDER=apify`, `APIFY_API_TOKEN`, `APIFY_AMAZON_ACTOR_ID`, `APIFY_FLIPKART_ACTOR_ID`, and `APIFY_WEBHOOK_SECRET`
-- **Live AI**: Configure `AI_PROVIDER=openai` (with `OPENAI_API_KEY`) or `AI_PROVIDER=gemini` (with `GEMINI_API_KEY`)
+- **Live Scraping**: Configure `SCRAPING_PROVIDER=stagehand`, `STAGEHAND_ENABLED=true`, and `STAGEHAND_BROWSER_PROVIDER=local` (or `browserbase` with `BROWSERBASE_API_KEY` + `BROWSERBASE_PROJECT_ID`)
+- **Live AI**: Configure `AI_PROVIDER=tokenrouter` / `openai` (with `OPENAI_API_KEY` and `OPENAI_BASE_URL`) or `AI_PROVIDER=gemini` (with `GEMINI_API_KEY`)
 
 See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) for current milestone progress and verification status.

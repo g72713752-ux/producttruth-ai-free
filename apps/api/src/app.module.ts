@@ -15,7 +15,6 @@ import { HealthController } from './monitoring/health.controller';
 import { ProductsController } from './products/products.controller';
 import { BudgetQuotaService } from './scraping/budget-quota.service';
 import { UsersController } from './users/users.controller';
-import { WebhooksController } from './webhooks/webhooks.controller';
 
 @Module({
   controllers: [
@@ -28,7 +27,6 @@ import { WebhooksController } from './webhooks/webhooks.controller';
     ComparisonController,
     AssistantController,
     DataLabController,
-    WebhooksController,
     AdminController,
   ],
   providers: [

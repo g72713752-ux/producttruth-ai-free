@@ -10,12 +10,10 @@ import {
   ProductIntelligencePipeline,
   type AIProvider,
 } from '@producttruth/ai-contracts';
-import { hasLiveAIConfig, hasLiveApifyConfig } from '@producttruth/config';
+import { hasLiveAIConfig, hasLiveStagehandConfig } from '@producttruth/config';
 import { createLogger } from '@producttruth/logger';
 import { calculateTruthScore, type ScoringReviewInput } from '@producttruth/scoring-engine';
 import {
-  ActorConfigRegistry,
-  ApifyScrapingProvider,
   createReviewNormalizer,
   FixtureScrapingProvider,
   ReviewQualityEngine,
@@ -27,7 +25,9 @@ import {
   type JobStatus,
   type Marketplace,
 } from '@producttruth/shared-contracts';
-import { decryptSecret, sha256Hex } from '../common/crypto';
+import type { StagehandModuleContext } from '@producttruth/worker/stagehand';
+import { loadStagehandPackage } from './stagehand-loader';
+import { sha256Hex } from '../common/crypto';
 import { DataStoreService } from '../common/data-store.service';
 import { BudgetQuotaService } from '../scraping/budget-quota.service';
 import { assertValidJobTransition, isTerminalStatus } from './job-state-machine';
@@ -44,6 +44,8 @@ function resolveFixturesDir(): string {
 export class PipelineRunnerService {
   private readonly logger = createLogger({ service: 'api-pipeline-runner' });
   private bullQueue: Queue | null = null;
+  private stagehandModule: StagehandModuleContext | null = null;
+  private stagehandFixtureOrigin: string | undefined;
 
   constructor(
     private readonly store: DataStoreService,
@@ -54,6 +56,41 @@ export class PipelineRunnerService {
         connection: { url: this.store.config.REDIS_URL },
       });
     }
+  }
+
+  configureStagehandFixtureOrigin(origin?: string): void {
+    this.stagehandFixtureOrigin = origin;
+    this.stagehandModule = null;
+  }
+
+  async getStagehandModule(): Promise<StagehandModuleContext> {
+    if (!this.stagehandModule) {
+      const pkg = await loadStagehandPackage();
+      this.stagehandModule = pkg.createStagehandModule(this.store.config, {
+        allowedFixtureOrigin: this.stagehandFixtureOrigin,
+      });
+    }
+    return this.stagehandModule;
+  }
+
+  async getBrowserHealth() {
+    if (!hasLiveStagehandConfig(this.store.config)) {
+      return {
+        healthy: this.store.config.SCRAPING_PROVIDER === 'fixture',
+        provider: this.store.config.SCRAPING_PROVIDER,
+        browserProvider: this.store.config.STAGEHAND_BROWSER_PROVIDER,
+        activeBrowsers: 0,
+        maxConcurrency: this.store.config.STAGEHAND_BROWSER_MAX_CONCURRENCY,
+        memoryRssMb: Math.round((process.memoryUsage().rss / 1024 / 1024) * 10) / 10,
+        message:
+          this.store.config.SCRAPING_PROVIDER === 'fixture'
+            ? 'Running in fixture sample mode (Stagehand live browser disabled).'
+            : 'Stagehand browser runtime disabled.',
+        checkedAt: new Date().toISOString(),
+      };
+    }
+    const mod = await this.getStagehandModule();
+    return mod.getHealth();
   }
 
   async enqueueAnalysisJob(jobId: string): Promise<void> {
@@ -105,7 +142,7 @@ export class PipelineRunnerService {
       if (this.isJobCancelled(jobId)) return;
       this.transitionJob(jobId, 'SCRAPING', 25);
 
-      const scrapingProvider = this.resolveScrapingProvider(job.user_id, job.mode as AnalysisMode);
+      const scrapingProvider = await this.resolveScrapingProvider(job.mode as AnalysisMode);
       const run = await scrapingProvider.start({
         marketplace: listing.marketplace,
         countryCode: listing.country_code,
@@ -117,6 +154,11 @@ export class PipelineRunnerService {
 
       const scrapingJobId = this.store.newId();
       const now = new Date().toISOString();
+      const stagehandDetails =
+        scrapingProvider.name === 'stagehand'
+          ? (await this.getStagehandModule()).provider.getRunDetails(run.runId)
+          : undefined;
+
       this.store.mutateLocalState((state) => {
         state.scrapingJobs.push({
           id: scrapingJobId,
@@ -128,6 +170,14 @@ export class PipelineRunnerService {
           status: run.status,
           requested_limit: job.requested_review_limit,
           idempotency_key: `${job.idempotency_key}:scrape`,
+          browser_provider:
+            scrapingProvider.name === 'stagehand'
+              ? this.store.config.STAGEHAND_BROWSER_PROVIDER
+              : null,
+          current_page_number: stagehandDetails?.checkpoints.length ?? 0,
+          failed_review_count: stagehandDetails?.invalidRecords.length ?? 0,
+          blocked_reason: stagehandDetails?.blockedReason ?? null,
+          stagehand_version: scrapingProvider.name === 'stagehand' ? '4.5.0' : null,
           created_at: now,
           updated_at: now,
         });
@@ -141,14 +191,64 @@ export class PipelineRunnerService {
           actor_status: run.status,
           attempt_number: 1,
           started_at: run.startedAt,
-          finished_at: run.status === 'SUCCEEDED' ? now : null,
+          finished_at: run.status === 'SUCCEEDED' || run.status === 'FAILED' ? now : null,
           estimated_cost: run.estimatedCostUsd,
-          actual_cost: run.provider === 'fixture' ? 0 : null,
+          actual_cost: run.provider === 'fixture' || run.provider === 'stagehand' ? 0 : null,
           currency: 'USD',
-          error_code: null,
-          error_message: null,
+          error_code: stagehandDetails?.status === 'BLOCKED' ? 'ACCESS_BLOCKED' : null,
+          error_message: stagehandDetails?.blockedReason ?? null,
           created_at: now,
         });
+
+        if (stagehandDetails) {
+          const browserSessionRowId = this.store.newId();
+          state.browserSessions.push({
+            id: browserSessionRowId,
+            scraping_job_id: scrapingJobId,
+            browser_provider: this.store.config.STAGEHAND_BROWSER_PROVIDER,
+            provider_session_id: null,
+            state: stagehandDetails.status === 'BLOCKED' ? 'FAILED' : 'CLOSED',
+            started_at: run.startedAt,
+            last_active_at: now,
+            closed_at: now,
+            failure_reason: stagehandDetails.blockedReason ?? null,
+            created_at: now,
+          });
+          state.browserRuns.push({
+            id: this.store.newId(),
+            scraping_job_id: scrapingJobId,
+            browser_session_id: browserSessionRowId,
+            marketplace: listing.marketplace,
+            adapter_version: 'v1.0.0',
+            extraction_version: 'v1.0.0',
+            status: stagehandDetails.status,
+            pages_processed: stagehandDetails.metrics.pagesProcessed,
+            reviews_extracted: stagehandDetails.metrics.reviewsExtracted,
+            reviews_validated: stagehandDetails.metrics.reviewsValidated,
+            browser_startup_ms: stagehandDetails.metrics.browserStartupMs,
+            navigation_ms: stagehandDetails.metrics.navigationMs,
+            extract_ms: stagehandDetails.metrics.extractMs,
+            observe_ms: stagehandDetails.metrics.observeMs,
+            model_tokens_total: stagehandDetails.metrics.modelTokensTotal,
+            blocked_reason: stagehandDetails.blockedReason ?? null,
+            created_at: now,
+          });
+          for (const cp of stagehandDetails.checkpoints) {
+            state.scrapingPageCheckpoints.push({
+              id: this.store.newId(),
+              scraping_job_id: scrapingJobId,
+              marketplace: cp.marketplace,
+              page_number: cp.pageNumber,
+              page_url: cp.pageUrl,
+              next_page_url: cp.nextPageUrl,
+              page_fingerprint: cp.pageFingerprint,
+              reviews_collected: cp.reviewsCollected,
+              page_status: cp.pageStatus,
+              last_processed_at: cp.lastProcessedAt,
+              created_at: now,
+            });
+          }
+        }
       });
 
       // Poll if external Actor is still RUNNING (bounded polling fallback)
@@ -585,69 +685,23 @@ export class PipelineRunnerService {
     }
   }
 
-  private resolveScrapingProvider(userId: string, mode: AnalysisMode): ScrapingProvider {
+  private async resolveScrapingProvider(mode: AnalysisMode): Promise<ScrapingProvider> {
     if (mode === 'sample') {
       return new FixtureScrapingProvider(resolveFixturesDir());
     }
 
     if (mode === 'byok') {
-      const state = this.store.readLocalState();
-      const cred = state.apiCredentials.find((c) => c.user_id === userId && c.provider === 'apify');
-      const encKey = this.store.config.CREDENTIALS_ENCRYPTION_KEY;
-      if (!cred || !encKey) {
-        throw new Error('BYOK Apify credential or encryption key is unavailable.');
-      }
-      const token = decryptSecret(
-        {
-          encryptedCredential: cred.encrypted_credential,
-          keyIv: cred.key_iv,
-          keyTag: cred.key_tag,
-        },
-        encKey,
+      throw new Error(
+        'BYOK mode is retired; live scraping uses server-managed Stagehand browser execution.',
       );
-      return this.buildApifyProvider(token);
     }
 
-    if (hasLiveApifyConfig(this.store.config)) {
-      return this.buildApifyProvider(this.store.config.APIFY_API_TOKEN);
+    if (hasLiveStagehandConfig(this.store.config) || this.stagehandFixtureOrigin) {
+      return (await this.getStagehandModule()).provider;
     }
 
-    // Fallback to explicitly labeled FixtureScrapingProvider when Apify credentials are not configured
+    // Explicit fixture mode when SCRAPING_PROVIDER=fixture and Stagehand is disabled
     return new FixtureScrapingProvider(resolveFixturesDir());
-  }
-
-  private buildApifyProvider(apiToken: string): ApifyScrapingProvider {
-    const registry = new ActorConfigRegistry();
-    if (this.store.config.APIFY_AMAZON_ACTOR_ID) {
-      registry.register({
-        marketplace: 'amazon',
-        actorId: this.store.config.APIFY_AMAZON_ACTOR_ID,
-        qualifiedVersion: 'configured',
-        maxItemsPerRun: 100,
-        buildActorInput: ({ canonicalUrl, maxReviews }) => ({
-          productUrls: [{ url: canonicalUrl }],
-          maxReviews,
-        }),
-      });
-    }
-    if (this.store.config.APIFY_FLIPKART_ACTOR_ID) {
-      registry.register({
-        marketplace: 'flipkart',
-        actorId: this.store.config.APIFY_FLIPKART_ACTOR_ID,
-        qualifiedVersion: 'configured',
-        maxItemsPerRun: 100,
-        buildActorInput: ({ canonicalUrl, maxReviews }) => ({
-          productUrls: [{ url: canonicalUrl }],
-          maxReviews,
-        }),
-      });
-    }
-
-    return new ApifyScrapingProvider({
-      apiToken,
-      registry,
-      webhookUrl: `${this.store.config.PUBLIC_WEBHOOK_BASE_URL}/api/v1/webhooks/apify`,
-    });
   }
 
   resolveAIProvider(): AIProvider {

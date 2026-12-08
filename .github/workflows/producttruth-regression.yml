@@ -1,0 +1,36 @@
+name: ProductTruth Full Regression Suite
+
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: 10.34.7
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.12.0'
+          cache: 'pnpm'
+      - name: Install Chromium for end-to-end fixture pipeline tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends chromium
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - name: Run full unit & integration test suites
+        env:
+          CHROME_EXECUTABLE_PATH: /usr/bin/chromium
+        run: pnpm test

@@ -67,4 +67,27 @@ describe('Supabase PostgreSQL Migrations & RLS Verification', () => {
     expect(storageSql).toContain("'analysis-artifacts'");
     expect(storageSql).toContain('FALSE');
   });
+
+  it('defines forward additive Stagehand browser tables, RLS, and scraping_jobs extensions', () => {
+    const stagehandSql = readFileSync(
+      resolve(MIGRATIONS_DIR, '20261208000004_stagehand_browser_scraping.sql'),
+      'utf8',
+    );
+    const stagehandTables = [
+      'browser_sessions',
+      'browser_runs',
+      'browser_events',
+      'scraping_page_checkpoints',
+      'review_extraction_attempts',
+    ];
+
+    for (const table of stagehandTables) {
+      expect(stagehandSql).toContain(`CREATE TABLE public.${table}`);
+      expect(stagehandSql).toContain(`ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY`);
+    }
+
+    expect(stagehandSql).toContain('ALTER TABLE public.scraping_jobs');
+    expect(stagehandSql).toContain('ADD COLUMN IF NOT EXISTS browser_provider');
+    expect(stagehandSql).toContain('UNIQUE (scraping_job_id, page_number)');
+  });
 });
