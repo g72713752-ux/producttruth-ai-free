@@ -2,8 +2,22 @@ import http from 'node:http';
 import { loadConfig } from '@producttruth/config';
 import { createLogger } from '@producttruth/logger';
 import { QUEUE_NAMES } from '@producttruth/shared-contracts';
-import { createBullMQWorkerRuntime, type WorkerRuntime } from './queues/worker-runtime.js';
+import {
+  createBullMQWorkerRuntime,
+  DEFAULT_BULLMQ_JOB_OPTIONS,
+  pingWorkerRedis,
+  validateWorkerRedisUrl,
+  type WorkerRuntime,
+} from './queues/worker-runtime.js';
 import { createStagehandModule, type StagehandModuleContext } from './stagehand/index.js';
+
+export {
+  createBullMQWorkerRuntime,
+  DEFAULT_BULLMQ_JOB_OPTIONS,
+  pingWorkerRedis,
+  validateWorkerRedisUrl,
+  type WorkerRuntime,
+};
 
 export function startWorkerHealthServer(
   port: number,
@@ -114,6 +128,9 @@ async function bootstrap() {
     clearInterval(heartbeat);
     if (runtime) {
       await runtime.closeAll();
+    }
+    if (stagehandModule) {
+      await stagehandModule.sessionManager.closeAllSessions();
     }
     server.close(() => {
       process.exit(0);
