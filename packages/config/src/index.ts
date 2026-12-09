@@ -58,6 +58,8 @@ export const EnvSchema = z.object({
   SUPABASE_JWT_SECRET: z.string().optional().default(''),
   DATABASE_URL: z.string().optional().default(''),
   REDIS_URL: z.string().default('redis://localhost:6379'),
+  UPSTASH_REDIS_REST_URL: z.string().optional().default(''),
+  UPSTASH_REDIS_REST_TOKEN: z.string().optional().default(''),
   SCRAPING_PROVIDER: z.enum(['fixture', 'stagehand']).default('fixture'),
   STAGEHAND_ENABLED: z.coerce.boolean().default(true),
   STAGEHAND_BROWSER_PROVIDER: z.enum(['local', 'browserbase']).default('local'),
@@ -115,6 +117,10 @@ export function hasLiveSupabaseConfig(config: AppConfig): boolean {
   return Boolean(
     config.SUPABASE_URL && config.SUPABASE_SECRET_KEY && config.SUPABASE_PUBLISHABLE_KEY,
   );
+}
+
+export function hasLiveUpstashRedisConfig(config: AppConfig): boolean {
+  return Boolean(config.UPSTASH_REDIS_REST_URL && config.UPSTASH_REDIS_REST_TOKEN);
 }
 
 export function hasLiveStagehandConfig(config: AppConfig): boolean {

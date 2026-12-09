@@ -90,4 +90,20 @@ describe('Supabase PostgreSQL Migrations & RLS Verification', () => {
     expect(stagehandSql).toContain('ADD COLUMN IF NOT EXISTS browser_provider');
     expect(stagehandSql).toContain('UNIQUE (scraping_job_id, page_number)');
   });
+
+  it('hardens set_updated_at search_path and SECURITY DEFINER grants in advisor fix migration', () => {
+    const securitySql = readFileSync(
+      resolve(MIGRATIONS_DIR, '20261209000005_security_advisor_fixes.sql'),
+      'utf8',
+    );
+    expect(securitySql).toContain('ALTER FUNCTION public.set_updated_at() SET search_path');
+    expect(securitySql).toContain(
+      'REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC, anon, authenticated',
+    );
+    expect(securitySql).toContain('CREATE OR REPLACE FUNCTION internal.is_admin()');
+    expect(securitySql).toContain('REVOKE ALL ON FUNCTION internal.is_admin() FROM PUBLIC, anon');
+    expect(securitySql).toContain(
+      'REVOKE ALL ON FUNCTION public.is_admin(UUID) FROM PUBLIC, anon, authenticated',
+    );
+  });
 });
