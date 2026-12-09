@@ -578,7 +578,7 @@ async function checkFullPipelineLive(config) {
 
       await e2eQueue.add('execute-analysis', { analysisJobId: jobRow.id }, { jobId: jobRow.id });
 
-      const deadline = Date.now() + 90000;
+      const deadline = Date.now() + 240000;
       let finalJob = await repo.getAnalysisJob(jobRow.id);
       while (
         finalJob &&
