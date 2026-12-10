@@ -18,6 +18,7 @@ import { ExtractionFactory } from '../factories/extraction.factory.js';
 import { BrowserHealthManager } from '../lifecycle/browser-health.manager.js';
 import type { BrowserResourceManager } from '../lifecycle/browser-resource.manager.js';
 import type { BrowserSessionManager } from '../lifecycle/browser-session.manager.js';
+import type { Mem0ScrapingService } from '../memory/mem0.service.js';
 import { UrlGuard } from '../security/url.guard.js';
 
 interface StagehandStoredRun {
@@ -45,8 +46,9 @@ export class StagehandBrowserScrapingProvider implements ScrapingProvider {
     private readonly sessionManager: BrowserSessionManager,
     private readonly logger?: StructuredLogger,
     private readonly allowedFixtureOrigin?: string,
+    private readonly mem0Service?: Mem0ScrapingService,
   ) {
-    this.orchestrator = new ExtractionOrchestrator(config, sessionManager, logger);
+    this.orchestrator = new ExtractionOrchestrator(config, sessionManager, logger, mem0Service);
   }
 
   async validateInput(input: ScrapingInput): Promise<void> {

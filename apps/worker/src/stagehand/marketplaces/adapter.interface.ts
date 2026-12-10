@@ -5,6 +5,7 @@ import type {
   MarketplaceProductData,
 } from '../extraction/extraction.validator.js';
 import type { ReviewExtractionEvidence } from '../extraction/extraction.evidence.js';
+import type { UntrustedMemoryContext } from '../memory/mem0.types.js';
 import type { MarketplacePageType } from '../security/page.access-detector.js';
 
 export interface BrowserExtractionContext {
@@ -17,6 +18,7 @@ export interface BrowserExtractionContext {
   pageTimeoutMs: number;
   allowStagehandFallback: boolean;
   allowedFixtureOrigin?: string;
+  memoryContext?: UntrustedMemoryContext;
 }
 
 export interface VerifiedExtractedReview {
@@ -29,6 +31,8 @@ export interface ReviewExtractionPage {
   pageType: MarketplacePageType;
   pageFingerprint: string;
   extractionMethod: 'DOM_SELECTOR' | 'STAGEHAND_EXTRACT';
+  strategyUsed?: 'approved_dom_selector' | 'memory_assisted_selector' | 'stagehand_observe_extract';
+  usedMemoryIds?: string[];
   adapterVersion: string;
   extractionVersion: string;
   reviews: VerifiedExtractedReview[];

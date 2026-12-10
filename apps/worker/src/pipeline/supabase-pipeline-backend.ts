@@ -31,6 +31,10 @@ export class SupabasePipelineBackend implements IPipelineExecutionBackend {
 
   constructor(protected readonly client: SupabaseClient<Database>) {}
 
+  getClient(): SupabaseClient<Database> {
+    return this.client;
+  }
+
   newId(): string {
     return randomUUID();
   }

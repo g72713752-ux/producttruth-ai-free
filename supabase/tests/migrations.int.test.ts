@@ -106,4 +106,24 @@ describe('Supabase PostgreSQL Migrations & RLS Verification', () => {
       'REVOKE ALL ON FUNCTION public.is_admin(UUID) FROM PUBLIC, anon, authenticated',
     );
   });
+
+  it('defines Mem0 pgvector extension, tables, match_vectors RPC, and RLS in additive migration', () => {
+    const mem0Sql = readFileSync(
+      resolve(MIGRATIONS_DIR, '20261210000006_mem0_scraping_memory.sql'),
+      'utf8',
+    );
+    expect(mem0Sql).toContain('CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA extensions');
+    for (const tbl of [
+      'memories',
+      'memory_migrations',
+      'mem0_memory_history',
+      'scraping_memory_candidates',
+      'scraping_memory_events',
+    ]) {
+      expect(mem0Sql).toContain(`CREATE TABLE IF NOT EXISTS public.${tbl}`);
+      expect(mem0Sql).toContain(`ALTER TABLE public.${tbl} ENABLE ROW LEVEL SECURITY`);
+    }
+    expect(mem0Sql).toContain('CREATE OR REPLACE FUNCTION public.match_vectors(');
+    expect(mem0Sql).toContain('SET search_path = public, extensions');
+  });
 });

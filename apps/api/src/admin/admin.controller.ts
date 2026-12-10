@@ -125,6 +125,7 @@ export class AdminController {
   async getSystemHealth() {
     const aiHealth = await this.pipelineRunner.resolveAIProvider().healthCheck();
     const browserHealth = await this.pipelineRunner.getBrowserHealth();
+    const mem0Health = await this.pipelineRunner.getMem0Observability();
     let dbHealthy = true;
     if (this.store.isSupabaseMode) {
       try {
@@ -147,8 +148,15 @@ export class AdminController {
       queue: { mode: this.store.config.QUEUE_MODE, healthy: queueHealthy },
       browser: browserHealth,
       ai: aiHealth,
+      mem0: mem0Health,
       checkedAt: new Date().toISOString(),
     };
+  }
+
+  @Get('mem0-observability')
+  @ApiOperation({ summary: 'Read-only Mem0 continuous scraping intelligence status and stats' })
+  async getMem0Observability() {
+    return this.pipelineRunner.getMem0Observability();
   }
 
   @Get('browser-health')

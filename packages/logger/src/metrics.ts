@@ -44,6 +44,40 @@ export interface ObservabilityMetricsSnapshot {
     lastErrorAt: string | null;
   };
   activeBrowserSessions: number;
+  mem0: {
+    searchRequests: number;
+    searchSuccesses: number;
+    searchFailures: number;
+    addRequests: number;
+    addSuccesses: number;
+    addFailures: number;
+    updateRequests: number;
+    deleteRequests: number;
+    latencyMs: DurationMetricSummary;
+    retries: number;
+    circuitBreakerOpen: boolean;
+    memoryCandidates: number;
+    memoryPromotions: number;
+    memoryRejections: number;
+  };
+  scrapingEffectiveness: {
+    memoryHits: number;
+    memoryMisses: number;
+    memoryHitRate: number | null;
+    selectorSuccessCount: number;
+    selectorFailureCount: number;
+    selectorSuccessRate: number | null;
+    selectorFailureRate: number | null;
+    memoryAssistedSuccessCount: number;
+    memoryAssistedFailureCount: number;
+    memoryAssistedSuccessRate: number | null;
+    memoryAssistedFailureRate: number | null;
+    validationAccepted: number;
+    validationTotal: number;
+    extractionValidationRate: number | null;
+    repeatedFailures: number;
+    averageExtractionDurationMs: number;
+  };
 }
 
 function summarizeDurations(
@@ -114,6 +148,37 @@ export class ObservabilityMetricsRegistry {
   };
 
   private activeBrowserSessions = 0;
+
+  private mem0Stats = {
+    searchRequests: 0,
+    searchSuccesses: 0,
+    searchFailures: 0,
+    addRequests: 0,
+    addSuccesses: 0,
+    addFailures: 0,
+    updateRequests: 0,
+    deleteRequests: 0,
+    retries: 0,
+    circuitBreakerOpen: false,
+    memoryCandidates: 0,
+    memoryPromotions: 0,
+    memoryRejections: 0,
+  };
+  private mem0Samples: number[] = [];
+  private mem0TotalMs = 0;
+  private mem0Count = 0;
+
+  private effectivenessStats = {
+    memoryHits: 0,
+    memoryMisses: 0,
+    selectorSuccessCount: 0,
+    selectorFailureCount: 0,
+    memoryAssistedSuccessCount: 0,
+    memoryAssistedFailureCount: 0,
+    validationAccepted: 0,
+    validationTotal: 0,
+    repeatedFailures: 0,
+  };
 
   constructor(private readonly service: string) {}
 
@@ -204,17 +269,94 @@ export class ObservabilityMetricsRegistry {
     this.activeBrowserSessions = Math.max(0, count);
   }
 
+  recordMem0Operation(params: {
+    operation: 'search' | 'add' | 'update' | 'delete';
+    durationMs: number;
+    success: boolean;
+    retries?: number;
+  }): void {
+    const cleanMs = Math.max(0, Math.round(params.durationMs));
+    this.mem0Count++;
+    this.mem0TotalMs += cleanMs;
+    this.pushSample(this.mem0Samples, cleanMs);
+    if (params.retries) this.mem0Stats.retries += params.retries;
+
+    if (params.operation === 'search') {
+      this.mem0Stats.searchRequests++;
+      if (params.success) this.mem0Stats.searchSuccesses++;
+      else this.mem0Stats.searchFailures++;
+    } else if (params.operation === 'add') {
+      this.mem0Stats.addRequests++;
+      if (params.success) this.mem0Stats.addSuccesses++;
+      else this.mem0Stats.addFailures++;
+    } else if (params.operation === 'update') {
+      this.mem0Stats.updateRequests++;
+    } else {
+      this.mem0Stats.deleteRequests++;
+    }
+  }
+
+  setMem0CircuitOpen(open: boolean): void {
+    this.mem0Stats.circuitBreakerOpen = open;
+  }
+
+  recordMem0Candidate(): void {
+    this.mem0Stats.memoryCandidates++;
+  }
+
+  recordMem0Promotion(): void {
+    this.mem0Stats.memoryPromotions++;
+  }
+
+  recordMem0Rejection(): void {
+    this.mem0Stats.memoryRejections++;
+  }
+
+  recordScrapingEffectiveness(params: {
+    memoryHit?: boolean;
+    usedMemoryAssist?: boolean;
+    selectorSucceeded?: boolean;
+    acceptedCount?: number;
+    rejectedCount?: number;
+    repeatedFailure?: boolean;
+  }): void {
+    if (params.memoryHit === true) this.effectivenessStats.memoryHits++;
+    else if (params.memoryHit === false) this.effectivenessStats.memoryMisses++;
+
+    if (params.selectorSucceeded === true) this.effectivenessStats.selectorSuccessCount++;
+    else if (params.selectorSucceeded === false) this.effectivenessStats.selectorFailureCount++;
+
+    if (params.usedMemoryAssist) {
+      if (params.selectorSucceeded) this.effectivenessStats.memoryAssistedSuccessCount++;
+      else this.effectivenessStats.memoryAssistedFailureCount++;
+    }
+
+    const acc = Math.max(0, params.acceptedCount ?? 0);
+    const rej = Math.max(0, params.rejectedCount ?? 0);
+    this.effectivenessStats.validationAccepted += acc;
+    this.effectivenessStats.validationTotal += acc + rej;
+    if (params.repeatedFailure) this.effectivenessStats.repeatedFailures++;
+  }
+
   snapshot(): ObservabilityMetricsSnapshot {
     const totalWorker = this.workerStats.processed;
     const totalExt = this.extractionCounts.totalRuns;
+    const totalMemSearches =
+      this.effectivenessStats.memoryHits + this.effectivenessStats.memoryMisses;
+    const totalSelectors =
+      this.effectivenessStats.selectorSuccessCount + this.effectivenessStats.selectorFailureCount;
+    const totalAssisted =
+      this.effectivenessStats.memoryAssistedSuccessCount +
+      this.effectivenessStats.memoryAssistedFailureCount;
+    const scrapingSummary = summarizeDurations(
+      this.scrapingSamples,
+      this.scrapingTotalMs,
+      this.scrapingCount,
+    );
     return {
       service: this.service,
       collectedAt: new Date().toISOString(),
-      scrapingDurationMs: summarizeDurations(
-        this.scrapingSamples,
-        this.scrapingTotalMs,
-        this.scrapingCount,
-      ),
+      scrapingDurationMs: scrapingSummary,
       aiRequestLatencyMs: summarizeDurations(this.aiSamples, this.aiTotalMs, this.aiCount),
       aiErrors: { ...this.aiErrors },
       extractionSuccessRate: {
@@ -238,6 +380,48 @@ export class ObservabilityMetricsRegistry {
       },
       supabasePersistenceErrors: { ...this.persistenceErrors },
       activeBrowserSessions: this.activeBrowserSessions,
+      mem0: {
+        ...this.mem0Stats,
+        latencyMs: summarizeDurations(this.mem0Samples, this.mem0TotalMs, this.mem0Count),
+      },
+      scrapingEffectiveness: {
+        ...this.effectivenessStats,
+        memoryHitRate:
+          totalMemSearches > 0
+            ? Math.round((this.effectivenessStats.memoryHits / totalMemSearches) * 10_000) / 10_000
+            : null,
+        selectorSuccessRate:
+          totalSelectors > 0
+            ? Math.round((this.effectivenessStats.selectorSuccessCount / totalSelectors) * 10_000) /
+              10_000
+            : null,
+        selectorFailureRate:
+          totalSelectors > 0
+            ? Math.round((this.effectivenessStats.selectorFailureCount / totalSelectors) * 10_000) /
+              10_000
+            : null,
+        memoryAssistedSuccessRate:
+          totalAssisted > 0
+            ? Math.round(
+                (this.effectivenessStats.memoryAssistedSuccessCount / totalAssisted) * 10_000,
+              ) / 10_000
+            : null,
+        memoryAssistedFailureRate:
+          totalAssisted > 0
+            ? Math.round(
+                (this.effectivenessStats.memoryAssistedFailureCount / totalAssisted) * 10_000,
+              ) / 10_000
+            : null,
+        extractionValidationRate:
+          this.effectivenessStats.validationTotal > 0
+            ? Math.round(
+                (this.effectivenessStats.validationAccepted /
+                  this.effectivenessStats.validationTotal) *
+                  10_000,
+              ) / 10_000
+            : null,
+        averageExtractionDurationMs: scrapingSummary.avgMs,
+      },
     };
   }
 }

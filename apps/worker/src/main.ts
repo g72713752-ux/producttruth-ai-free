@@ -62,6 +62,22 @@ export function createWorkerQueueHandler(params: {
   const { config, logger, stagehandModule, supabaseBackend } = params;
 
   return async (queueName: string, job: Job) => {
+    if (queueName === QUEUE_NAMES.SCRAPING_MEMORY_UPDATE) {
+      const data = (job.data ?? {}) as Record<string, unknown>;
+      if (data.type === 'scraping-memory-update' && data.outcome && stagehandModule) {
+        await stagehandModule.mem0Service.recordExtractionOutcome(
+          data.outcome as Parameters<typeof stagehandModule.mem0Service.recordExtractionOutcome>[0],
+        );
+        return {
+          processed: true,
+          queueName,
+          jobId: job.id,
+          sourceRunId: data.sourceRunId ?? null,
+        };
+      }
+      return { processed: true, skipped: true, queueName, jobId: job.id };
+    }
+
     if (queueName !== QUEUE_NAMES.PRODUCT_SCRAPE) {
       logger.info('Worker dispatched stage processor', {
         stage: queueName,
@@ -139,17 +155,23 @@ export function startWorkerHealthServer(
   stagehandModule?: StagehandModuleContext | null,
 ): http.Server {
   const workerMetrics = getMetricsRegistry('worker');
-  const server = http.createServer((req, res) => {
+  const server = http.createServer(async (req, res) => {
     if (req.url === '/health/metrics') {
       workerMetrics.setActiveBrowserSessions(stagehandModule?.resourceManager.activeCount ?? 0);
+      const mem0 = stagehandModule
+        ? await stagehandModule.mem0Service.getObservabilitySummary()
+        : null;
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(workerMetrics.snapshot()));
+      res.end(JSON.stringify({ ...workerMetrics.snapshot(), mem0 }));
       return;
     }
 
     if (req.url === '/health/live' || req.url === '/health/ready') {
       workerMetrics.setActiveBrowserSessions(stagehandModule?.resourceManager.activeCount ?? 0);
       const browserHealth = stagehandModule ? stagehandModule.getHealth() : null;
+      const mem0 = stagehandModule
+        ? await stagehandModule.mem0Service.getObservabilitySummary()
+        : null;
       const statusCode =
         req.url === '/health/ready' && browserHealth && !browserHealth.healthy ? 503 : 200;
       res.writeHead(statusCode, { 'Content-Type': 'application/json' });
@@ -159,6 +181,7 @@ export function startWorkerHealthServer(
           service: 'worker',
           queues: Object.values(QUEUE_NAMES),
           browserHealth,
+          mem0,
           metrics: workerMetrics.snapshot(),
           startedAt,
           timestamp: new Date().toISOString(),
@@ -196,7 +219,11 @@ async function bootstrap() {
     await supabaseBackend.ping(4000);
   }
 
-  const stagehandModule = config.STAGEHAND_ENABLED ? createStagehandModule(config) : null;
+  const stagehandModule = config.STAGEHAND_ENABLED
+    ? createStagehandModule(config, {
+        supabase: supabaseBackend ? supabaseBackend.getClient() : null,
+      })
+    : null;
   const startedAt = new Date().toISOString();
   const server = startWorkerHealthServer(config.WORKER_HEALTH_PORT, startedAt, stagehandModule);
 

@@ -206,4 +206,89 @@ export class PipelineRunnerService implements OnModuleDestroy {
     }
     return this.bullQueue.getJobCounts('waiting', 'active', 'delayed', 'failed', 'completed');
   }
+
+  async getMem0Observability() {
+    const config = this.store.config;
+    const baseSummary = {
+      enabled: config.MEM0_ENABLED && config.MEM0_MODE !== 'disabled',
+      mode: config.MEM0_MODE,
+      vectorStore: config.MEM0_VECTOR_STORE,
+      llmProvider: config.MEM0_LLM_PROVIDER,
+      llmModel: config.MEM0_LLM_MODEL,
+      embedderProvider: config.MEM0_EMBEDDER_PROVIDER,
+      embedderModel: config.MEM0_EMBEDDER_MODEL,
+      promotionEnabled: config.MEM0_MEMORY_PROMOTION_ENABLED,
+      requireVerification: config.MEM0_REQUIRE_VERIFICATION,
+      minPromotionConfidence: config.MEM0_MIN_PROMOTION_CONFIDENCE,
+      schemaReady: false,
+      totalVectors: 0,
+      candidatesTotal: 0,
+      candidatesByState: {} as Record<string, number>,
+      marketplaceStats: {
+        amazon: { candidates: 0, verifiedOrActive: 0, rejected: 0 },
+        flipkart: { candidates: 0, verifiedOrActive: 0, rejected: 0 },
+      },
+      recentFailures: [] as Array<{ marketplace: string; at: string; details: unknown }>,
+    };
+
+    if (!this.store.isSupabaseMode) {
+      return baseSummary;
+    }
+
+    try {
+      const client = this.store.requireSupabaseRepo().getClient();
+      const [vecRes, candRes, failRes] = await Promise.all([
+        client.from('memories').select('id', { count: 'exact' }).limit(1),
+        client
+          .from('scraping_memory_candidates')
+          .select('marketplace, verification_status')
+          .limit(500),
+        client
+          .from('scraping_memory_events')
+          .select('marketplace, created_at, details_json')
+          .eq('success', false)
+          .order('created_at', { ascending: false })
+          .limit(10),
+      ]);
+
+      if (!vecRes.error && !candRes.error) {
+        baseSummary.schemaReady = true;
+        baseSummary.totalVectors = vecRes.count ?? 0;
+        const rows = (candRes.data ?? []) as Array<{
+          marketplace: string;
+          verification_status: string;
+        }>;
+        baseSummary.candidatesTotal = rows.length;
+        for (const row of rows) {
+          baseSummary.candidatesByState[row.verification_status] =
+            (baseSummary.candidatesByState[row.verification_status] ?? 0) + 1;
+          const bucket =
+            row.marketplace === 'flipkart'
+              ? baseSummary.marketplaceStats.flipkart
+              : baseSummary.marketplaceStats.amazon;
+          bucket.candidates++;
+          if (row.verification_status === 'VERIFIED' || row.verification_status === 'ACTIVE') {
+            bucket.verifiedOrActive++;
+          } else if (row.verification_status === 'REJECTED') {
+            bucket.rejected++;
+          }
+        }
+        baseSummary.recentFailures = (
+          (failRes.data ?? []) as Array<{
+            marketplace: string;
+            created_at: string;
+            details_json: unknown;
+          }>
+        ).map((f) => ({
+          marketplace: f.marketplace,
+          at: f.created_at,
+          details: f.details_json,
+        }));
+      }
+    } catch {
+      baseSummary.schemaReady = false;
+    }
+
+    return baseSummary;
+  }
 }

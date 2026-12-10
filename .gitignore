@@ -9,6 +9,7 @@ coverage
 playwright-report
 test-results
 artifacts
+local_cache
 *.tsbuildinfo
 .env
 .env.local
