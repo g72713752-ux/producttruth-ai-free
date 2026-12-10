@@ -321,5 +321,11 @@ describe('ProductTruth AI API Integration Suite', () => {
       .expect(200);
     expect(browserHealthRes.body.healthy).toBe(true);
     expect(browserHealthRes.body.browserProvider).toBe('local');
+
+    const metricsRes = await request(http).get('/api/v1/health/metrics').expect(200);
+    expect(metricsRes.body.status).toBe('ok');
+    expect(metricsRes.body.metrics.service).toBe('api');
+    expect(typeof metricsRes.body.metrics.activeBrowserSessions).toBe('number');
+    expect(metricsRes.body.metrics.aiErrors).toBeTruthy();
   });
 });

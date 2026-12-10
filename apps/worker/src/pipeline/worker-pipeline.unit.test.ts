@@ -15,6 +15,7 @@ import {
   executeAnalysisPipeline,
   isNonRetryablePipelineError,
   isRecoverableMidFlightStatus,
+  resolvePipelineAIProvider,
   type IPipelineExecutionBackend,
 } from './index.js';
 
@@ -120,5 +121,32 @@ describe('Standalone Worker Payload Contract & Pipeline Execution', () => {
     expect(() => assertValidJobTransition('ANALYZING', 'SCORING')).not.toThrow();
     expect(isNonRetryablePipelineError(new Error('BYOK mode is retired'))).toBe(true);
     expect(isNonRetryablePipelineError(new Error('Transient Redis timeout'))).toBe(false);
+  });
+
+  it('refuses silent MockAIProvider fallback in production or unconfigured live AI providers', () => {
+    const missingLive = loadConfig({
+      NODE_ENV: 'test',
+      AI_PROVIDER: 'tokenrouter',
+      OPENAI_API_KEY: '',
+    });
+    expect(() => resolvePipelineAIProvider(missingLive)).toThrow(/refusing silent MockAIProvider/i);
+
+    const prodMock = loadConfig({
+      NODE_ENV: 'production',
+      APP_ENV: 'production',
+      AI_PROVIDER: 'mock',
+    });
+    expect(() => resolvePipelineAIProvider(prodMock)).toThrow(/forbidden in production/i);
+
+    const withFallback = loadConfig({
+      NODE_ENV: 'test',
+      AI_PROVIDER: 'tokenrouter',
+      OPENAI_API_KEY: 'sk-primary-test',
+      AI_FALLBACK_PROVIDER: 'openai',
+      AI_FALLBACK_API_KEY: 'sk-secondary-test',
+      AI_FALLBACK_MODEL: 'gpt-4o-mini',
+    });
+    const resolved = resolvePipelineAIProvider(withFallback);
+    expect(resolved.providerId).toBe('tokenrouter->openai-fallback');
   });
 });

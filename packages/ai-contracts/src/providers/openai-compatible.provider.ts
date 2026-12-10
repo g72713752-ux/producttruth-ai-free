@@ -1,6 +1,7 @@
 import type {
   AIProvider,
   AIProviderHealth,
+  AIProviderTelemetrySnapshot,
   StructuredAIRequest,
   StructuredAIResult,
 } from '../index.js';
@@ -12,14 +13,35 @@ export class AIOutputValidationError extends Error {
   }
 }
 
+class HttpProviderStatusError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'HttpProviderStatusError';
+  }
+}
+
+export interface OpenAICompatibleTelemetryEvent {
+  providerId: string;
+  model: string;
+  taskType: string;
+  attempt: number;
+  durationMs: number;
+  outcome: 'success' | 'retry' | 'failure';
+  statusCode?: number;
+  errorType?: 'http_429' | 'http_5xx' | 'http_4xx' | 'timeout' | 'malformed' | 'network';
+}
+
 export interface OpenAICompatibleOptions {
   providerId?: string;
   apiKey: string;
   baseUrl?: string;
   model?: string;
   timeoutMs?: number;
+  maxRetries?: number;
+  retryBaseDelayMs?: number;
   reasoningEffort?: 'low' | 'medium' | 'high';
   fetchImpl?: typeof fetch;
+  onTelemetry?: (event: OpenAICompatibleTelemetryEvent) => void;
 }
 
 interface OpenAIChatCompletionResponse {
@@ -59,14 +81,44 @@ export class OpenAICompatibleAIProvider implements AIProvider {
   private readonly baseUrl: string;
   private readonly model: string;
   private readonly timeoutMs: number;
+  private readonly maxRetries: number;
+  private readonly retryBaseDelayMs: number;
   private readonly fetchImpl: typeof fetch;
+  private readonly telemetry: AIProviderTelemetrySnapshot;
 
   constructor(private readonly options: OpenAICompatibleOptions) {
     this.providerId = options.providerId ?? 'openai';
     this.baseUrl = (options.baseUrl ?? 'https://api.tokenrouter.com/v1').replace(/\/$/, '');
     this.model = options.model ?? 'deepseek/deepseek-v4.1-flash-1017-free';
     this.timeoutMs = options.timeoutMs ?? 45000;
+    this.maxRetries = Math.max(0, options.maxRetries ?? 2);
+    this.retryBaseDelayMs = Math.max(25, options.retryBaseDelayMs ?? 1000);
     this.fetchImpl = options.fetchImpl ?? fetch;
+    this.telemetry = {
+      providerId: this.providerId,
+      requests: 0,
+      successes: 0,
+      failures: 0,
+      retries: 0,
+      http429: 0,
+      http5xx: 0,
+      timeouts: 0,
+      malformed: 0,
+      totalLatencyMs: 0,
+      latenciesMs: [],
+    };
+  }
+
+  getTelemetrySnapshot(): AIProviderTelemetrySnapshot {
+    return {
+      ...this.telemetry,
+      latenciesMs: [...this.telemetry.latenciesMs],
+    };
+  }
+
+  private computeRetryDelayMs(attempt: number): number {
+    const jitter = Math.floor(Math.random() * Math.min(250, this.retryBaseDelayMs));
+    return Math.min(15_000, this.retryBaseDelayMs * 2 ** attempt + jitter);
   }
 
   async generateStructured<T>(request: StructuredAIRequest<T>): Promise<StructuredAIResult<T>> {
@@ -75,6 +127,8 @@ export class OpenAICompatibleAIProvider implements AIProvider {
     }
 
     const start = Date.now();
+    this.telemetry.requests++;
+
     const requestBody: Record<string, unknown> = {
       model: this.model,
       temperature: request.temperature ?? 0,
@@ -93,11 +147,13 @@ export class OpenAICompatibleAIProvider implements AIProvider {
       requestBody.reasoning_effort = effort;
     }
 
-    let response: Response | null = null;
     let lastError: unknown;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    let malformedRetries = 0;
+
+    for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+      const attemptStart = Date.now();
       try {
-        response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
+        const response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -106,71 +162,171 @@ export class OpenAICompatibleAIProvider implements AIProvider {
           body: JSON.stringify(requestBody),
           signal: AbortSignal.timeout(this.timeoutMs),
         });
-        if (response.ok || (response.status !== 429 && response.status < 500) || attempt === 1) {
-          break;
-        }
-      } catch (err) {
-        lastError = err;
-        const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err);
-        const transient = /timeout|abort|econnreset|fetch failed|network/i.test(msg);
-        if (!transient || attempt === 1) {
+
+        if (!response.ok) {
+          const errBody = await response.text().catch(() => '');
+          const is429 = response.status === 429;
+          const is5xx = response.status >= 500;
+          if (is429) this.telemetry.http429++;
+          if (is5xx) this.telemetry.http5xx++;
+
+          const err = new HttpProviderStatusError(
+            `AI provider (${this.providerId}) HTTP ${response.status}: ${errBody.slice(0, 300)}`,
+          );
+          lastError = err;
+
+          if ((is429 || is5xx) && attempt < this.maxRetries) {
+            this.telemetry.retries++;
+            this.options.onTelemetry?.({
+              providerId: this.providerId,
+              model: this.model,
+              taskType: request.taskType,
+              attempt: attempt + 1,
+              durationMs: Date.now() - attemptStart,
+              outcome: 'retry',
+              statusCode: response.status,
+              errorType: is429 ? 'http_429' : 'http_5xx',
+            });
+            await new Promise((r) => setTimeout(r, this.computeRetryDelayMs(attempt)));
+            continue;
+          }
+
+          this.telemetry.failures++;
+          this.options.onTelemetry?.({
+            providerId: this.providerId,
+            model: this.model,
+            taskType: request.taskType,
+            attempt: attempt + 1,
+            durationMs: Date.now() - attemptStart,
+            outcome: 'failure',
+            statusCode: response.status,
+            errorType: is429 ? 'http_429' : is5xx ? 'http_5xx' : 'http_4xx',
+          });
           throw err;
         }
+
+        const json = (await response.json()) as OpenAIChatCompletionResponse;
+        const rawContent = json.choices?.[0]?.message?.content;
+        if (!rawContent) {
+          throw new AIOutputValidationError('AI provider returned empty message content.');
+        }
+
+        let parsedJson: unknown;
+        try {
+          parsedJson = JSON.parse(extractJsonText(rawContent));
+        } catch {
+          throw new AIOutputValidationError('AI provider returned non-JSON content.');
+        }
+
+        const validated = request.schema.safeParse(parsedJson);
+        if (!validated.success) {
+          const details = validated.error.issues
+            .map((i) => `${i.path.join('.')}: ${i.message}`)
+            .join('; ');
+          throw new AIOutputValidationError(
+            `AI structured output failed schema validation: ${details}`,
+          );
+        }
+
+        const inputTokens = json.usage?.prompt_tokens ?? 0;
+        const outputTokens = json.usage?.completion_tokens ?? 0;
+        const totalTokens = json.usage?.total_tokens ?? inputTokens + outputTokens;
+        const totalLatency = Math.max(1, Date.now() - start);
+        this.telemetry.successes++;
+        this.telemetry.totalLatencyMs += totalLatency;
+        this.telemetry.latenciesMs.push(totalLatency);
+        this.options.onTelemetry?.({
+          providerId: this.providerId,
+          model: this.model,
+          taskType: request.taskType,
+          attempt: attempt + 1,
+          durationMs: totalLatency,
+          outcome: 'success',
+        });
+
+        return {
+          providerId: this.providerId,
+          model: this.model,
+          promptVersion: request.promptVersion,
+          taskType: request.taskType,
+          data: validated.data,
+          durationMs: totalLatency,
+          tokenUsage: { inputTokens, outputTokens, totalTokens },
+          estimatedCostUsd: this.model.includes('free')
+            ? 0
+            : Math.round(((inputTokens * 0.00015 + outputTokens * 0.0006) / 1000) * 1e6) / 1e6,
+          validationStatus: 'VALID',
+        };
+      } catch (err) {
+        lastError = err;
+        if (err instanceof AIOutputValidationError) {
+          this.telemetry.malformed++;
+          if (malformedRetries < 1 && attempt < this.maxRetries) {
+            malformedRetries++;
+            this.telemetry.retries++;
+            this.options.onTelemetry?.({
+              providerId: this.providerId,
+              model: this.model,
+              taskType: request.taskType,
+              attempt: attempt + 1,
+              durationMs: Date.now() - attemptStart,
+              outcome: 'retry',
+              errorType: 'malformed',
+            });
+            await new Promise((r) => setTimeout(r, this.computeRetryDelayMs(attempt)));
+            continue;
+          }
+          this.telemetry.failures++;
+          this.options.onTelemetry?.({
+            providerId: this.providerId,
+            model: this.model,
+            taskType: request.taskType,
+            attempt: attempt + 1,
+            durationMs: Date.now() - attemptStart,
+            outcome: 'failure',
+            errorType: 'malformed',
+          });
+          throw err;
+        }
+
+        const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err);
+        const isTimeout = /timeout|abort/i.test(msg);
+        if (isTimeout) this.telemetry.timeouts++;
+        const transient = /timeout|abort|econnreset|fetch failed|network/i.test(msg);
+
+        if (transient && attempt < this.maxRetries) {
+          this.telemetry.retries++;
+          this.options.onTelemetry?.({
+            providerId: this.providerId,
+            model: this.model,
+            taskType: request.taskType,
+            attempt: attempt + 1,
+            durationMs: Date.now() - attemptStart,
+            outcome: 'retry',
+            errorType: isTimeout ? 'timeout' : 'network',
+          });
+          await new Promise((r) => setTimeout(r, this.computeRetryDelayMs(attempt)));
+          continue;
+        }
+
+        if (!(err instanceof HttpProviderStatusError)) {
+          this.telemetry.failures++;
+          this.options.onTelemetry?.({
+            providerId: this.providerId,
+            model: this.model,
+            taskType: request.taskType,
+            attempt: attempt + 1,
+            durationMs: Date.now() - attemptStart,
+            outcome: 'failure',
+            errorType: isTimeout ? 'timeout' : 'network',
+          });
+        }
+        throw err;
       }
-      await new Promise((r) => setTimeout(r, 1500));
     }
 
-    if (!response) {
-      throw lastError instanceof Error ? lastError : new Error('AI request failed.');
-    }
-
-    if (!response.ok) {
-      const errBody = await response.text().catch(() => '');
-      throw new Error(
-        `AI provider (${this.providerId}) HTTP ${response.status}: ${errBody.slice(0, 300)}`,
-      );
-    }
-
-    const json = (await response.json()) as OpenAIChatCompletionResponse;
-    const rawContent = json.choices?.[0]?.message?.content;
-    if (!rawContent) {
-      throw new AIOutputValidationError('AI provider returned empty message content.');
-    }
-
-    let parsedJson: unknown;
-    try {
-      parsedJson = JSON.parse(extractJsonText(rawContent));
-    } catch {
-      throw new AIOutputValidationError('AI provider returned non-JSON content.');
-    }
-
-    const validated = request.schema.safeParse(parsedJson);
-    if (!validated.success) {
-      const details = validated.error.issues
-        .map((i) => `${i.path.join('.')}: ${i.message}`)
-        .join('; ');
-      throw new AIOutputValidationError(
-        `AI structured output failed schema validation: ${details}`,
-      );
-    }
-
-    const inputTokens = json.usage?.prompt_tokens ?? 0;
-    const outputTokens = json.usage?.completion_tokens ?? 0;
-    const totalTokens = json.usage?.total_tokens ?? inputTokens + outputTokens;
-
-    return {
-      providerId: this.providerId,
-      model: this.model,
-      promptVersion: request.promptVersion,
-      taskType: request.taskType,
-      data: validated.data,
-      durationMs: Math.max(1, Date.now() - start),
-      tokenUsage: { inputTokens, outputTokens, totalTokens },
-      estimatedCostUsd: this.model.includes('free')
-        ? 0
-        : Math.round(((inputTokens * 0.00015 + outputTokens * 0.0006) / 1000) * 1e6) / 1e6,
-      validationStatus: 'VALID',
-    };
+    this.telemetry.failures++;
+    throw lastError instanceof Error ? lastError : new Error('AI request failed after retries.');
   }
 
   async healthCheck(): Promise<AIProviderHealth> {

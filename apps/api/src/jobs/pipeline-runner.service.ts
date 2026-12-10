@@ -5,7 +5,7 @@ import { Queue } from 'bullmq';
 import Redis from 'ioredis';
 import type { AIProvider } from '@producttruth/ai-contracts';
 import { hasLiveStagehandConfig } from '@producttruth/config';
-import { createLogger } from '@producttruth/logger';
+import { createLogger, getMetricsRegistry } from '@producttruth/logger';
 import { QUEUE_NAMES } from '@producttruth/shared-contracts';
 import { executeAnalysisPipeline, resolvePipelineAIProvider } from '@producttruth/worker/pipeline';
 import type { StagehandModuleContext } from '@producttruth/worker/stagehand';
@@ -169,6 +169,7 @@ export class PipelineRunnerService implements OnModuleDestroy {
   async executeJobPipeline(jobId: string): Promise<void> {
     // Keep runtime BudgetQuotaService usage hooks synchronized in local-memory and supabase modes
     void this.budgetQuota;
+    const apiMetrics = getMetricsRegistry('api');
     const backend = this.store.isSupabaseMode
       ? this.store.requireSupabaseRepo()
       : new LocalPipelineExecutionBackend(this.store);
@@ -179,6 +180,7 @@ export class PipelineRunnerService implements OnModuleDestroy {
         backend,
         config: this.store.config,
         logger: this.logger,
+        metrics: apiMetrics,
         getStagehandModule: () => this.getStagehandModule(),
         hasStagehandFixtureOverride: Boolean(this.stagehandFixtureOrigin),
         attempt: 1,
@@ -195,6 +197,13 @@ export class PipelineRunnerService implements OnModuleDestroy {
   }
 
   resolveAIProvider(): AIProvider {
-    return resolvePipelineAIProvider(this.store.config);
+    return resolvePipelineAIProvider(this.store.config, getMetricsRegistry('api'));
+  }
+
+  async getQueueDepth() {
+    if (!this.bullQueue) {
+      return null;
+    }
+    return this.bullQueue.getJobCounts('waiting', 'active', 'delayed', 'failed', 'completed');
   }
 }

@@ -1,7 +1,11 @@
 import { Worker, type Job, type JobsOptions } from 'bullmq';
 import { Redis } from 'ioredis';
 import type { AppConfig } from '@producttruth/config';
-import type { StructuredLogger } from '@producttruth/logger';
+import {
+  getMetricsRegistry,
+  type ObservabilityMetricsRegistry,
+  type StructuredLogger,
+} from '@producttruth/logger';
 import { QUEUE_NAMES } from '@producttruth/shared-contracts';
 
 export const DEFAULT_BULLMQ_JOB_OPTIONS: JobsOptions = {
@@ -72,8 +76,10 @@ export function createBullMQWorkerRuntime(params: {
   config: AppConfig;
   logger: StructuredLogger;
   handler: QueueProcessorHandler;
+  metrics?: ObservabilityMetricsRegistry;
 }): WorkerRuntime {
   const { config, logger, handler } = params;
+  const metrics = params.metrics ?? getMetricsRegistry('worker');
   const redisUrl = validateWorkerRedisUrl(config.REDIS_URL);
   const connection = { url: redisUrl, maxRetriesPerRequest: null };
   const workers: Worker[] = [];
@@ -83,24 +89,35 @@ export function createBullMQWorkerRuntime(params: {
       queueName,
       async (job) => {
         const started = Date.now();
+        const queueWaitMs =
+          typeof job.timestamp === 'number' && job.timestamp > 0
+            ? Math.max(0, started - job.timestamp)
+            : 0;
+        metrics.recordQueueWait(queueWaitMs);
+        const wasRetry = job.attemptsMade > 0;
         logger.info('Processing BullMQ job', {
           queue: queueName,
           job_id: String(job.id ?? ''),
           attempt: job.attemptsMade + 1,
+          queue_wait_ms: queueWaitMs,
         });
         try {
           const result = await handler(queueName, job);
+          metrics.recordWorkerJobCompleted(wasRetry);
           logger.info('Completed BullMQ job', {
             queue: queueName,
             job_id: String(job.id ?? ''),
             duration_ms: Date.now() - started,
+            queue_wait_ms: queueWaitMs,
           });
           return result;
         } catch (error) {
+          metrics.recordWorkerJobFailed(wasRetry);
           logger.error('BullMQ job failed', {
             queue: queueName,
             job_id: String(job.id ?? ''),
             duration_ms: Date.now() - started,
+            queue_wait_ms: queueWaitMs,
             errorMessage: error instanceof Error ? error.message : String(error),
           });
           throw error;
@@ -122,6 +139,7 @@ export function createBullMQWorkerRuntime(params: {
     });
 
     worker.on('stalled', (jobId) => {
+      metrics.recordWorkerStalled();
       logger.warn('Detected stalled BullMQ job', { queue: queueName, job_id: jobId });
     });
 

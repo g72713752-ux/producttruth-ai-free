@@ -88,6 +88,12 @@ export const EnvSchema = z.object({
   OPENAI_BASE_URL: z.string().default('https://api.tokenrouter.com/v1'),
   GEMINI_API_KEY: z.string().optional().default(''),
   AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(120000),
+  AI_MAX_RETRIES: z.coerce.number().int().min(0).max(5).default(2),
+  AI_RETRY_BASE_DELAY_MS: z.coerce.number().int().min(50).max(30000).default(1000),
+  AI_FALLBACK_PROVIDER: z.enum(['none', 'openai', 'tokenrouter', 'gemini']).default('none'),
+  AI_FALLBACK_MODEL: z.string().optional().default(''),
+  AI_FALLBACK_BASE_URL: z.string().optional().default(''),
+  AI_FALLBACK_API_KEY: z.string().optional().default(''),
   CREDENTIALS_ENCRYPTION_KEY: z.string().optional().default(''),
   DAILY_GLOBAL_SCRAPE_BUDGET_USD: z.coerce.number().nonnegative().default(10),
   DEFAULT_FREE_REVIEWS_PER_PRODUCT: z.coerce.number().int().positive().default(20),
@@ -139,6 +145,16 @@ export function hasLiveAIConfig(config: AppConfig): boolean {
   }
   if (config.AI_PROVIDER === 'gemini') {
     return Boolean(config.GEMINI_API_KEY);
+  }
+  return false;
+}
+
+export function hasFallbackAIConfig(config: AppConfig): boolean {
+  if (config.AI_FALLBACK_PROVIDER === 'openai' || config.AI_FALLBACK_PROVIDER === 'tokenrouter') {
+    return Boolean(config.AI_FALLBACK_API_KEY || config.OPENAI_API_KEY);
+  }
+  if (config.AI_FALLBACK_PROVIDER === 'gemini') {
+    return Boolean(config.AI_FALLBACK_API_KEY || config.GEMINI_API_KEY);
   }
   return false;
 }

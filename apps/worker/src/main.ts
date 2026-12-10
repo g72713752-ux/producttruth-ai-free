@@ -4,7 +4,7 @@ import { UnrecoverableError, type Job } from 'bullmq';
 import { z } from 'zod';
 import { hasLiveSupabaseConfig, loadConfig, type AppConfig } from '@producttruth/config';
 import type { Database } from '@producttruth/database-types';
-import { createLogger, type StructuredLogger } from '@producttruth/logger';
+import { createLogger, getMetricsRegistry, type StructuredLogger } from '@producttruth/logger';
 import { QUEUE_NAMES } from '@producttruth/shared-contracts';
 import {
   executeAnalysisPipeline,
@@ -138,8 +138,17 @@ export function startWorkerHealthServer(
   startedAt: string,
   stagehandModule?: StagehandModuleContext | null,
 ): http.Server {
+  const workerMetrics = getMetricsRegistry('worker');
   const server = http.createServer((req, res) => {
+    if (req.url === '/health/metrics') {
+      workerMetrics.setActiveBrowserSessions(stagehandModule?.resourceManager.activeCount ?? 0);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(workerMetrics.snapshot()));
+      return;
+    }
+
     if (req.url === '/health/live' || req.url === '/health/ready') {
+      workerMetrics.setActiveBrowserSessions(stagehandModule?.resourceManager.activeCount ?? 0);
       const browserHealth = stagehandModule ? stagehandModule.getHealth() : null;
       const statusCode =
         req.url === '/health/ready' && browserHealth && !browserHealth.healthy ? 503 : 200;
@@ -150,6 +159,7 @@ export function startWorkerHealthServer(
           service: 'worker',
           queues: Object.values(QUEUE_NAMES),
           browserHealth,
+          metrics: workerMetrics.snapshot(),
           startedAt,
           timestamp: new Date().toISOString(),
         }),

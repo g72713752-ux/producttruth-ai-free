@@ -2,13 +2,19 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
+  FallbackAIProvider,
   GeminiAIProvider,
   MockAIProvider,
   OpenAICompatibleAIProvider,
   ProductIntelligencePipeline,
   type AIProvider,
 } from '@producttruth/ai-contracts';
-import { hasLiveAIConfig, hasLiveStagehandConfig, type AppConfig } from '@producttruth/config';
+import {
+  hasFallbackAIConfig,
+  hasLiveAIConfig,
+  hasLiveStagehandConfig,
+  type AppConfig,
+} from '@producttruth/config';
 import type {
   BrowserRunRow,
   BrowserSessionRow,
@@ -27,7 +33,11 @@ import type {
   TruthScoreRow,
   UsageLedgerRow,
 } from '@producttruth/database-types';
-import type { StructuredLogger } from '@producttruth/logger';
+import {
+  getMetricsRegistry,
+  type ObservabilityMetricsRegistry,
+  type StructuredLogger,
+} from '@producttruth/logger';
 import { calculateTruthScore, type ScoringReviewInput } from '@producttruth/scoring-engine';
 import {
   createReviewNormalizer,
@@ -56,26 +66,89 @@ function sha256Hex(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
-export function resolvePipelineAIProvider(config: AppConfig): AIProvider {
-  if (hasLiveAIConfig(config)) {
-    if (config.AI_PROVIDER === 'openai' || config.AI_PROVIDER === 'tokenrouter') {
-      return new OpenAICompatibleAIProvider({
-        providerId: config.AI_PROVIDER,
-        apiKey: config.OPENAI_API_KEY,
-        baseUrl: config.OPENAI_BASE_URL,
-        model: config.AI_MODEL,
-        timeoutMs: config.AI_REQUEST_TIMEOUT_MS,
-      });
-    }
-    if (config.AI_PROVIDER === 'gemini') {
-      return new GeminiAIProvider({
-        apiKey: config.GEMINI_API_KEY,
-        model: config.AI_MODEL,
-        timeoutMs: config.AI_REQUEST_TIMEOUT_MS,
-      });
-    }
+function buildConfiguredFallbackProvider(
+  config: AppConfig,
+  metrics?: ObservabilityMetricsRegistry,
+): AIProvider | null {
+  if (config.AI_FALLBACK_PROVIDER === 'none') {
+    return null;
   }
-  return new MockAIProvider();
+  if (!hasFallbackAIConfig(config)) {
+    throw new Error(
+      `AI_FALLBACK_PROVIDER=${config.AI_FALLBACK_PROVIDER} is configured without credentials; refusing silent mock fallback.`,
+    );
+  }
+  if (config.AI_FALLBACK_PROVIDER === 'openai' || config.AI_FALLBACK_PROVIDER === 'tokenrouter') {
+    return new OpenAICompatibleAIProvider({
+      providerId: `${config.AI_FALLBACK_PROVIDER}-fallback`,
+      apiKey: config.AI_FALLBACK_API_KEY || config.OPENAI_API_KEY,
+      baseUrl: config.AI_FALLBACK_BASE_URL || config.OPENAI_BASE_URL,
+      model: config.AI_FALLBACK_MODEL || config.AI_MODEL,
+      timeoutMs: config.AI_REQUEST_TIMEOUT_MS,
+      maxRetries: config.AI_MAX_RETRIES,
+      retryBaseDelayMs: config.AI_RETRY_BASE_DELAY_MS,
+      onTelemetry: (ev) => metrics?.recordAITelemetryEvent(ev),
+    });
+  }
+  if (config.AI_FALLBACK_PROVIDER === 'gemini') {
+    return new GeminiAIProvider({
+      apiKey: config.AI_FALLBACK_API_KEY || config.GEMINI_API_KEY,
+      model: config.AI_FALLBACK_MODEL || 'gemini-2.5-flash',
+      timeoutMs: config.AI_REQUEST_TIMEOUT_MS,
+    });
+  }
+  return null;
+}
+
+export function resolvePipelineAIProvider(
+  config: AppConfig,
+  metrics?: ObservabilityMetricsRegistry,
+): AIProvider {
+  if (config.AI_PROVIDER === 'mock') {
+    if (config.APP_ENV === 'production' || config.NODE_ENV === 'production') {
+      throw new Error(
+        'AI_PROVIDER=mock is forbidden in production; configure tokenrouter, openai, or gemini.',
+      );
+    }
+    return new MockAIProvider();
+  }
+
+  if (!hasLiveAIConfig(config)) {
+    throw new Error(
+      `AI_PROVIDER=${config.AI_PROVIDER} requires live credentials; refusing silent MockAIProvider fallback.`,
+    );
+  }
+
+  let primary: AIProvider;
+  if (config.AI_PROVIDER === 'openai' || config.AI_PROVIDER === 'tokenrouter') {
+    primary = new OpenAICompatibleAIProvider({
+      providerId: config.AI_PROVIDER,
+      apiKey: config.OPENAI_API_KEY,
+      baseUrl: config.OPENAI_BASE_URL,
+      model: config.AI_MODEL,
+      timeoutMs: config.AI_REQUEST_TIMEOUT_MS,
+      maxRetries: config.AI_MAX_RETRIES,
+      retryBaseDelayMs: config.AI_RETRY_BASE_DELAY_MS,
+      onTelemetry: (ev) => metrics?.recordAITelemetryEvent(ev),
+    });
+  } else {
+    primary = new GeminiAIProvider({
+      apiKey: config.GEMINI_API_KEY,
+      model: config.AI_MODEL,
+      timeoutMs: config.AI_REQUEST_TIMEOUT_MS,
+    });
+  }
+
+  const fallback = buildConfiguredFallbackProvider(config, metrics);
+  if (!fallback) {
+    return primary;
+  }
+
+  return new FallbackAIProvider({
+    primary,
+    fallback,
+    onFallback: () => metrics?.recordAIFallback(),
+  });
 }
 
 export function isNonRetryablePipelineError(error: unknown): boolean {
@@ -86,7 +159,8 @@ export function isNonRetryablePipelineError(error: unknown): boolean {
     /Product listing not found/i.test(msg) ||
     /Product not found/i.test(msg) ||
     /Invalid URL|Unsupported.*domain|Unsafe URL|SSRF/i.test(msg) ||
-    /ACCESS_BLOCKED|CAPTCHA|LOGIN_REQUIRED/i.test(msg)
+    /ACCESS_BLOCKED|CAPTCHA|LOGIN_REQUIRED/i.test(msg) ||
+    /refusing silent MockAIProvider fallback|AI_PROVIDER=mock is forbidden/i.test(msg)
   );
 }
 
@@ -99,6 +173,7 @@ export interface ExecuteAnalysisPipelineParams {
   hasStagehandFixtureOverride?: boolean;
   attempt?: number;
   maxAttempts?: number;
+  metrics?: ObservabilityMetricsRegistry;
   /**
    * Optional test-only fault injection hook executed between pipeline phases
    * to test crash recovery and retry exhaustion deterministically.
@@ -120,6 +195,7 @@ export async function executeAnalysisPipeline(
   const { analysisJobId: jobId, backend, config, logger } = params;
   const attempt = params.attempt ?? 1;
   const maxAttempts = params.maxAttempts ?? 1;
+  const metrics = params.metrics ?? getMetricsRegistry('worker');
 
   const job = await backend.getAnalysisJob(jobId);
   if (!job) {
@@ -221,6 +297,7 @@ export async function executeAnalysisPipeline(
             Math.min(job.requested_review_limit, config.STAGEHAND_MAX_REVIEWS_PER_PRODUCT),
           )
         : job.requested_review_limit;
+    const scrapeStartedAt = Date.now();
     const run = await scrapingProvider.start({
       marketplace: listing.marketplace,
       countryCode: listing.country_code,
@@ -232,10 +309,12 @@ export async function executeAnalysisPipeline(
 
     const scrapingJobId = backend.newId();
     const now = new Date().toISOString();
-    const stagehandDetails =
-      scrapingProvider.name === 'stagehand'
-        ? (await params.getStagehandModule()).provider.getRunDetails(run.runId)
-        : undefined;
+    const stagehandMod =
+      scrapingProvider.name === 'stagehand' ? await params.getStagehandModule() : null;
+    const stagehandDetails = stagehandMod?.provider.getRunDetails(run.runId);
+    if (stagehandMod) {
+      metrics.setActiveBrowserSessions(stagehandMod.resourceManager.activeCount);
+    }
 
     const scrapingJobRow: ScrapingJobRow = {
       id: scrapingJobId,
@@ -348,6 +427,15 @@ export async function executeAnalysisPipeline(
       finalStatus = await scrapingProvider.getRunStatus(run.runId);
       pollAttempts++;
     }
+
+    metrics.recordScrapingRun(
+      Date.now() - scrapeStartedAt,
+      stagehandDetails?.status === 'BLOCKED'
+        ? 'BLOCKED'
+        : finalStatus.status === 'SUCCEEDED'
+          ? 'SUCCEEDED'
+          : 'FAILED',
+    );
 
     if (finalStatus.status !== 'SUCCEEDED' || !finalStatus.datasetId) {
       throw new Error(
@@ -499,7 +587,7 @@ export async function executeAnalysisPipeline(
     }
     await transitionJob('ANALYZING', 82);
 
-    const aiProvider = resolvePipelineAIProvider(config);
+    const aiProvider = resolvePipelineAIProvider(config, metrics);
     const intelligence = new ProductIntelligencePipeline(aiProvider);
 
     const qualityByReviewId = new Map(qualityRowsToPersist.map((q) => [q.review_id, q]));
@@ -756,6 +844,9 @@ export async function executeAnalysisPipeline(
     };
   } catch (error) {
     const msg = error instanceof Error ? error.message : 'Pipeline execution error';
+    if (/Supabase|Storage upload|database|PGRST|row-level security/i.test(msg)) {
+      metrics.recordSupabasePersistenceError('pipeline_execution');
+    }
     const permanent = isNonRetryablePipelineError(error) || attempt >= maxAttempts;
 
     logger.error('Analysis pipeline failed', {
