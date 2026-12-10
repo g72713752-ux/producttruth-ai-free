@@ -73,7 +73,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const login = useCallback(async (email: string, password: string) => {
-    const res = await apiFetch<{ user: SessionUser; accessToken: string }>('/auth/local/login', {
+    const res = await apiFetch<{ user: SessionUser; accessToken: string }>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     });
@@ -83,7 +83,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signup = useCallback(async (email: string, password: string, fullName?: string) => {
-    const res = await apiFetch<{ user: SessionUser; accessToken: string }>('/auth/local/signup', {
+    const res = await apiFetch<{ user: SessionUser; accessToken: string }>('/auth/signup', {
       method: 'POST',
       body: JSON.stringify({ email, password, fullName }),
     });

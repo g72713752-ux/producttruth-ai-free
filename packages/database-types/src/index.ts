@@ -441,6 +441,16 @@ export type ApiCredentialRow = {
   created_at: string;
 };
 
+export type ProviderConfigRow = {
+  id: string;
+  provider_type: 'scraping' | 'ai';
+  provider_name: string;
+  enabled: boolean;
+  config_json: Json;
+  updated_by: string | null;
+  updated_at: string;
+};
+
 export type SystemSettingRow = {
   key: string;
   value_json: Json;
@@ -493,6 +503,7 @@ export type Database = {
       data_lab_usage: TableDef<DataLabUsageRow>;
       usage_ledger: TableDef<UsageLedgerRow>;
       api_credentials: TableDef<ApiCredentialRow>;
+      provider_configs: TableDef<ProviderConfigRow>;
       system_settings: TableDef<SystemSettingRow>;
       audit_logs: TableDef<AuditLogRow>;
     };

@@ -6,6 +6,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { hasLiveSupabaseConfig, loadConfig, type AppConfig } from '@producttruth/config';
 import type { Database } from '@producttruth/database-types';
 import type { LocalDatabaseState } from './data-store.types';
+import { createLocalDomainRepositories, type DomainRepositories } from './repositories';
 import { SupabasePersistenceRepository } from './supabase-persistence.repository';
 
 function createInitialState(config: AppConfig): LocalDatabaseState {
@@ -124,6 +125,7 @@ export class DataStoreService {
   readonly config: AppConfig;
   readonly supabaseAdmin: SupabaseClient<Database> | null;
   readonly supabaseRepo: SupabasePersistenceRepository | null;
+  readonly repositories: DomainRepositories;
   private memoryState: LocalDatabaseState;
   private readonly stateFilePath: string | null;
 
@@ -155,11 +157,13 @@ export class DataStoreService {
         this.config.SUPABASE_SECRET_KEY,
         { auth: { persistSession: false, autoRefreshToken: false } },
       );
-      this.supabaseRepo = new SupabasePersistenceRepository(this.supabaseAdmin);
+      this.supabaseRepo = new SupabasePersistenceRepository(this.supabaseAdmin, this.config);
+      this.repositories = this.supabaseRepo.domain;
       this.stateFilePath = null;
     } else {
       this.supabaseAdmin = null;
       this.supabaseRepo = null;
+      this.repositories = createLocalDomainRepositories(this);
       this.stateFilePath =
         this.config.NODE_ENV === 'test'
           ? null
@@ -206,6 +210,11 @@ export class DataStoreService {
   }
 
   readLocalState(): LocalDatabaseState {
+    if (this.isSupabaseMode) {
+      throw new Error(
+        'Refusing local-memory state read while PERSISTENCE_MODE=supabase; silent fallback is prohibited.',
+      );
+    }
     if (this.stateFilePath && existsSync(this.stateFilePath)) {
       try {
         const raw = readFileSync(this.stateFilePath, 'utf8');
@@ -218,6 +227,11 @@ export class DataStoreService {
   }
 
   mutateLocalState<T>(mutator: (state: LocalDatabaseState) => T): T {
+    if (this.isSupabaseMode) {
+      throw new Error(
+        'Refusing local-memory state mutation while PERSISTENCE_MODE=supabase; silent fallback is prohibited.',
+      );
+    }
     const state = this.readLocalState();
     const result = mutator(state);
     this.memoryState = state;
@@ -226,6 +240,11 @@ export class DataStoreService {
   }
 
   resetForTests(): void {
+    if (this.isSupabaseMode) {
+      throw new Error(
+        'Refusing local-memory resetForTests while PERSISTENCE_MODE=supabase is active.',
+      );
+    }
     this.memoryState = createInitialState(this.config);
     this.persistLocalState();
   }

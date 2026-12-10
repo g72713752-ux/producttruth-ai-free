@@ -1,5 +1,7 @@
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { createClient } from '@supabase/supabase-js';
+import type { Database } from '@producttruth/database-types';
 import { DataStoreService } from '../common/data-store.service';
 import type { AuthUserContext } from '../common/data-store.types';
 
@@ -29,6 +31,14 @@ export class AuthService {
       'producttruth-local-dev-ephemeral-signing-key';
   }
 
+  private createEphemeralPublishableClient() {
+    return createClient<Database>(
+      this.store.config.SUPABASE_URL,
+      this.store.config.SUPABASE_PUBLISHABLE_KEY,
+      { auth: { persistSession: false, autoRefreshToken: false } },
+    );
+  }
+
   async verifyAccessToken(token: string): Promise<AuthUserContext> {
     if (!token || token.length < 16) {
       throw new UnauthorizedException({
@@ -37,8 +47,16 @@ export class AuthService {
       });
     }
 
-    if (this.store.supabaseAdmin) {
-      const { data, error } = await this.store.supabaseAdmin.auth.getUser(token);
+    if (this.store.isSupabaseMode) {
+      const admin = this.store.supabaseAdmin;
+      if (!admin) {
+        throw new UnauthorizedException({
+          errorCode: 'AUTH_UNAVAILABLE',
+          message: 'Supabase authentication backend is unavailable.',
+        });
+      }
+
+      const { data, error } = await admin.auth.getUser(token);
       if (error || !data.user) {
         throw new UnauthorizedException({
           errorCode: 'AUTH_INVALID_TOKEN',
@@ -46,7 +64,7 @@ export class AuthService {
         });
       }
 
-      const { data: roleRow } = await this.store.supabaseAdmin
+      const { data: roleRow } = await admin
         .from('user_roles')
         .select('role')
         .eq('user_id', data.user.id)
@@ -121,12 +139,90 @@ export class AuthService {
     };
   }
 
+  async supabaseSignUp(params: {
+    email: string;
+    password: string;
+    fullName?: string;
+  }): Promise<{ user: AuthUserContext; accessToken: string }> {
+    const admin = this.store.supabaseAdmin;
+    if (!admin) {
+      throw new Error('Supabase Auth is unavailable.');
+    }
+
+    const normalizedEmail = params.email.trim().toLowerCase();
+    const { data: created, error: createErr } = await admin.auth.admin.createUser({
+      email: normalizedEmail,
+      password: params.password,
+      email_confirm: true,
+      user_metadata: {
+        full_name: params.fullName ?? null,
+      },
+    });
+
+    if (createErr || !created.user) {
+      if (createErr?.message && /already registered|already exists/i.test(createErr.message)) {
+        throw new ConflictException({
+          errorCode: 'AUTH_EMAIL_EXISTS',
+          message: 'An account with this email already exists.',
+        });
+      }
+      throw new UnauthorizedException({
+        errorCode: 'AUTH_SIGNUP_FAILED',
+        message: createErr?.message ?? 'Unable to create Supabase user.',
+      });
+    }
+
+    return this.supabaseLogin({ email: normalizedEmail, password: params.password });
+  }
+
+  async supabaseLogin(params: { email: string; password: string }): Promise<{
+    user: AuthUserContext;
+    accessToken: string;
+  }> {
+    const admin = this.store.supabaseAdmin;
+    if (!admin) {
+      throw new Error('Supabase Auth is unavailable.');
+    }
+
+    const pubClient = this.createEphemeralPublishableClient();
+    const { data, error } = await pubClient.auth.signInWithPassword({
+      email: params.email.trim().toLowerCase(),
+      password: params.password,
+    });
+    if (error || !data.user || !data.session?.access_token) {
+      throw new UnauthorizedException({
+        errorCode: 'AUTH_INVALID_CREDENTIALS',
+        message: 'Invalid email or password.',
+      });
+    }
+
+    const { data: roleRow } = await admin
+      .from('user_roles')
+      .select('role')
+      .eq('user_id', data.user.id)
+      .eq('role', 'admin')
+      .maybeSingle();
+
+    const user: AuthUserContext = {
+      userId: data.user.id,
+      email: data.user.email ?? params.email.trim().toLowerCase(),
+      role: roleRow?.role === 'admin' ? 'admin' : 'user',
+      accessToken: data.session.access_token,
+    };
+
+    return { user, accessToken: data.session.access_token };
+  }
+
   localSignUp(params: {
     email: string;
     password: string;
     fullName?: string;
     role?: 'user' | 'admin';
   }): { user: AuthUserContext; accessToken: string } {
+    if (this.store.isSupabaseMode) {
+      throw new Error('Refusing localSignUp while PERSISTENCE_MODE=supabase; use Supabase Auth.');
+    }
+
     const normalizedEmail = params.email.trim().toLowerCase();
     const existing = this.store
       .readLocalState()
@@ -180,6 +276,10 @@ export class AuthService {
     user: AuthUserContext;
     accessToken: string;
   } {
+    if (this.store.isSupabaseMode) {
+      throw new Error('Refusing localLogin while PERSISTENCE_MODE=supabase; use Supabase Auth.');
+    }
+
     const normalizedEmail = params.email.trim().toLowerCase();
     const cred = this.localCredentials.get(normalizedEmail);
     if (!cred) {

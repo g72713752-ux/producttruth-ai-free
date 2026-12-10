@@ -75,7 +75,7 @@ export class JobsController {
         };
       }
 
-      this.budgetQuota.assertCanStartAnalysis({
+      await this.budgetQuota.assertCanStartAnalysis({
         userId: user.userId,
         mode: body.mode,
         requestedReviewLimit: body.reviewLimit,
@@ -168,7 +168,7 @@ export class JobsController {
       };
     }
 
-    this.budgetQuota.assertCanStartAnalysis({
+    await this.budgetQuota.assertCanStartAnalysis({
       userId: user.userId,
       mode: body.mode,
       requestedReviewLimit: body.reviewLimit,

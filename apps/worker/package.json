@@ -13,18 +13,26 @@
       "types": "./dist/stagehand/index.d.ts",
       "import": "./dist/stagehand/index.js",
       "require": "./dist/stagehand/index.cjs"
+    },
+    "./pipeline": {
+      "types": "./dist/pipeline/index.d.ts",
+      "import": "./dist/pipeline/index.js",
+      "require": "./dist/pipeline/index.cjs"
     }
   },
   "typesVersions": {
     "*": {
       "stagehand": [
         "./dist/stagehand/index.d.ts"
+      ],
+      "pipeline": [
+        "./dist/pipeline/index.d.ts"
       ]
     }
   },
   "scripts": {
     "dev": "tsx watch src/main.ts",
-    "build": "tsup src/main.ts src/stagehand/index.ts src/stagehand/diagnostics/run-diagnostics.cli.ts --format esm,cjs --dts --clean",
+    "build": "tsup src/main.ts src/stagehand/index.ts src/stagehand/diagnostics/run-diagnostics.cli.ts src/pipeline/index.ts --format esm,cjs --dts --clean",
     "start": "node dist/main.js",
     "typecheck": "tsc --noEmit"
   },

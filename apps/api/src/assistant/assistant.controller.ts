@@ -46,43 +46,29 @@ export class AssistantController {
 
   @Post('conversations')
   @ApiOperation({ summary: 'Start a new evidence-grounded shopping assistant conversation' })
-  createConversation(
+  async createConversation(
     @CurrentUser() user: AuthUserContext,
     @Body(new ZodValidationPipe(CreateConversationSchema))
     body: z.infer<typeof CreateConversationSchema>,
   ) {
-    const now = new Date().toISOString();
-    const conv = this.store.mutateLocalState((state) => {
-      const created = {
-        id: this.store.newId(),
-        user_id: user.userId,
-        product_ids: body.productIds,
-        title: body.title ?? 'ProductTruth Assistant Session',
-        created_at: now,
-        updated_at: now,
-      };
-      state.assistantConversations.push(created);
-      return created;
+    return this.store.repositories.assistant.createConversation({
+      userId: user.userId,
+      productIds: body.productIds,
+      title: body.title ?? 'ProductTruth Assistant Session',
     });
-
-    return conv;
   }
 
   @Get('conversations')
   @ApiOperation({ summary: 'List assistant conversations for the authenticated user' })
-  listConversations(@CurrentUser() user: AuthUserContext) {
-    const items = this.store
-      .readLocalState()
-      .assistantConversations.filter((c) => c.user_id === user.userId)
-      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  async listConversations(@CurrentUser() user: AuthUserContext) {
+    const items = await this.store.repositories.assistant.listConversationsForUser(user.userId);
     return { items, total: items.length };
   }
 
   @Get('conversations/:id')
   @ApiOperation({ summary: 'Get conversation details and persisted messages' })
-  getConversation(@CurrentUser() user: AuthUserContext, @Param('id') id: string) {
-    const state = this.store.readLocalState();
-    const conv = state.assistantConversations.find((c) => c.id === id);
+  async getConversation(@CurrentUser() user: AuthUserContext, @Param('id') id: string) {
+    const conv = await this.store.repositories.assistant.getConversationById(id);
     if (!conv) {
       throw new NotFoundException({
         errorCode: 'CONVERSATION_NOT_FOUND',
@@ -92,9 +78,7 @@ export class AssistantController {
     if (conv.user_id !== user.userId) {
       throw new ForbiddenException({ errorCode: 'FORBIDDEN', message: 'Access denied.' });
     }
-    const messages = state.assistantMessages
-      .filter((m) => m.conversation_id === id)
-      .sort((a, b) => a.created_at.localeCompare(b.created_at));
+    const messages = await this.store.repositories.assistant.listMessages(id);
     return { conversation: conv, messages };
   }
 
@@ -104,10 +88,9 @@ export class AssistantController {
     @CurrentUser() user: AuthUserContext,
     @Body(new ZodValidationPipe(AskAssistantSchema)) body: z.infer<typeof AskAssistantSchema>,
   ) {
-    const state = this.store.readLocalState();
     let conv = body.conversationId
-      ? state.assistantConversations.find((c) => c.id === body.conversationId)
-      : undefined;
+      ? await this.store.repositories.assistant.getConversationById(body.conversationId)
+      : null;
 
     if (body.conversationId && !conv) {
       throw new NotFoundException({
@@ -121,18 +104,10 @@ export class AssistantController {
 
     const productIds = conv?.product_ids ?? body.productIds ?? [];
     if (!conv) {
-      const now = new Date().toISOString();
-      conv = this.store.mutateLocalState((s) => {
-        const created = {
-          id: this.store.newId(),
-          user_id: user.userId,
-          product_ids: productIds,
-          title: body.question.slice(0, 80),
-          created_at: now,
-          updated_at: now,
-        };
-        s.assistantConversations.push(created);
-        return created;
+      conv = await this.store.repositories.assistant.createConversation({
+        userId: user.userId,
+        productIds,
+        title: body.question.slice(0, 80),
       });
     }
 
@@ -142,31 +117,8 @@ export class AssistantController {
       .split(/\s+/)
       .filter((w) => w.length >= 3);
 
-    const listingIds = new Set(
-      state.productListings.filter((l) => productIds.includes(l.product_id)).map((l) => l.id),
-    );
-
-    const candidateReviews = state.reviews
-      .filter((r) => listingIds.has(r.product_listing_id))
-      .map((r) => {
-        const text = `${r.title ?? ''} ${r.review_text ?? ''}`.trim();
-        const lower = text.toLowerCase();
-        const overlap = keywords.filter((kw) => lower.includes(kw)).length;
-        return {
-          reviewId: r.id,
-          rating: r.rating,
-          reviewDate: r.review_date,
-          snippet: text.slice(0, 260),
-          overlap,
-        };
-      })
-      .sort((a, b) => b.overlap - a.overlap)
-      .slice(0, 8);
-
-    const aspectStats = state.productAspectSummaries.filter((a) =>
-      productIds.includes(a.product_id),
-    );
-    const truthScores = state.truthScores.filter((t) => productIds.includes(t.product_id));
+    const { candidateReviews, aspectStats, truthScores } =
+      await this.store.repositories.assistant.getGroundingContext(productIds, keywords);
 
     const aiProvider = this.pipelineRunner.resolveAIProvider();
     const aiRes = await aiProvider.generateStructured({
@@ -182,7 +134,6 @@ export class AssistantController {
       schema: AssistantAnswerSchema,
     });
 
-    // Validate cited review IDs strictly against retrieved candidateReviews
     const allowedReviewIds = new Set(candidateReviews.map((c) => c.reviewId));
     const verifiedCitations = aiRes.data.citedReviewIds
       .filter((id) => allowedReviewIds.has(id))
@@ -196,68 +147,32 @@ export class AssistantController {
         };
       });
 
-    const userMsgTime = new Date().toISOString();
-    const assistantMsgTime = new Date(Date.now() + 1).toISOString();
-
-    const savedAssistantMessage = this.store.mutateLocalState((s) => {
-      s.assistantMessages.push({
-        id: this.store.newId(),
-        conversation_id: conv!.id,
-        role: 'user',
-        content: body.question,
-        citations: [],
-        insufficient_evidence: false,
-        model_metadata: null,
-        created_at: userMsgTime,
-      });
-
-      const assistantMsg = {
-        id: this.store.newId(),
-        conversation_id: conv!.id,
-        role: 'assistant' as const,
-        content: aiRes.data.answer,
-        citations: verifiedCitations as unknown as Json,
-        insufficient_evidence: aiRes.data.insufficientEvidence || candidateReviews.length === 0,
-        model_metadata: {
-          providerId: aiRes.providerId,
-          model: aiRes.model,
-          promptVersion: aiRes.promptVersion,
-          durationMs: aiRes.durationMs,
-        } as unknown as Json,
-        created_at: assistantMsgTime,
-      };
-      s.assistantMessages.push(assistantMsg);
-
-      const targetConv = s.assistantConversations.find((c) => c.id === conv!.id);
-      if (targetConv) targetConv.updated_at = assistantMsgTime;
-
-      s.usageLedger.push({
-        id: this.store.newId(),
-        user_id: user.userId,
-        analysis_job_id: null,
-        scraping_run_id: null,
-        provider: aiRes.providerId,
-        resource_type: 'ai_assistant',
-        units: aiRes.tokenUsage?.totalTokens ?? 0,
-        estimated_cost_usd: aiRes.estimatedCostUsd ?? 0,
-        actual_cost_usd: aiRes.estimatedCostUsd ?? 0,
-        currency: 'USD',
-        metadata: {
-          model: aiRes.model,
-          promptVersion: aiRes.promptVersion,
-          durationMs: aiRes.durationMs,
-        },
-        created_at: assistantMsgTime,
-      });
-
-      return assistantMsg;
+    const savedAssistantMessage = await this.store.repositories.assistant.saveExchangeAndUsage({
+      conversationId: conv.id,
+      userId: user.userId,
+      question: body.question,
+      answer: aiRes.data.answer,
+      citations: verifiedCitations as unknown as Json,
+      insufficientEvidence: aiRes.data.insufficientEvidence || candidateReviews.length === 0,
+      modelMetadata: {
+        providerId: aiRes.providerId,
+        model: aiRes.model,
+        promptVersion: aiRes.promptVersion,
+        durationMs: aiRes.durationMs,
+      } as unknown as Json,
+      providerId: aiRes.providerId,
+      totalTokens: aiRes.tokenUsage?.totalTokens ?? 0,
+      estimatedCostUsd: aiRes.estimatedCostUsd ?? 0,
+      model: aiRes.model,
+      promptVersion: aiRes.promptVersion,
+      durationMs: aiRes.durationMs,
     });
 
     return {
       conversationId: conv.id,
       message: savedAssistantMessage,
-      keyTakeaways: aiRes.data.keyTakeaways,
       verifiedCitations,
+      insufficientEvidence: savedAssistantMessage.insufficient_evidence,
     };
   }
 }

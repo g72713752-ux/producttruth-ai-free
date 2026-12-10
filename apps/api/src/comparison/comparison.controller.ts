@@ -34,7 +34,7 @@ export class ComparisonController {
   @ApiOperation({
     summary: 'Compare two or more analyzed products with compatibility and confidence checks',
   })
-  createComparison(
+  async createComparison(
     @CurrentUser() user: AuthUserContext,
     @Body(new ZodValidationPipe(CompareProductsSchema)) body: z.infer<typeof CompareProductsSchema>,
   ) {
@@ -46,35 +46,14 @@ export class ComparisonController {
       });
     }
 
-    const state = this.store.readLocalState();
-    const entries = uniqueIds.map((pid) => {
-      const product = state.products.find((p) => p.id === pid);
-      if (!product) {
-        throw new NotFoundException({
-          errorCode: 'PRODUCT_NOT_FOUND',
-          message: `Product ${pid} not found.`,
-        });
-      }
-      const listings = state.productListings.filter((l) => l.product_id === pid);
-      const truthScore = state.truthScores
-        .filter((t) => t.product_id === pid)
-        .sort((a, b) => b.calculated_at.localeCompare(a.calculated_at))[0];
-      const aspects = truthScore
-        ? state.productAspectSummaries.filter(
-            (a) => a.product_id === pid && a.analysis_job_id === truthScore.analysis_job_id,
-          )
-        : [];
-      const weaknesses = truthScore
-        ? state.productInsights.filter(
-            (i) =>
-              i.product_id === pid &&
-              i.analysis_job_id === truthScore.analysis_job_id &&
-              i.insight_type === 'WEAKNESS',
-          )
-        : [];
-
-      return { product, listings, truthScore: truthScore ?? null, aspects, weaknesses };
-    });
+    const loaded = await this.store.repositories.comparison.loadProductsForComparison(uniqueIds);
+    if (loaded.missingProductId !== null) {
+      throw new NotFoundException({
+        errorCode: 'PRODUCT_NOT_FOUND',
+        message: `Product ${loaded.missingProductId} not found.`,
+      });
+    }
+    const entries = loaded.entries;
 
     const categories = new Set(
       entries.map((e) => (e.product.category ?? 'uncategorized').toLowerCase()),
@@ -87,7 +66,6 @@ export class ComparisonController {
       compatibilityWarning = `Products span different categories (${Array.from(categories).join(', ')}). Interpret direct score comparisons cautiously.`;
     }
 
-    // Check material confidence gap
     const confidences = entries.map((e) => Number(e.truthScore?.confidence_score ?? 0));
     const maxConf = Math.max(...confidences);
     const minConf = Math.min(...confidences);
@@ -137,38 +115,27 @@ export class ComparisonController {
       })),
     };
 
-    const row = this.store.mutateLocalState((s) => {
-      const created = {
-        id: this.store.newId(),
-        user_id: user.userId,
-        title: body.title ?? entries.map((e) => e.product.name).join(' vs '),
-        product_ids: uniqueIds,
-        compatibility_status: compatibilityStatus,
-        compatibility_warning: compatibilityWarning,
-        summary: summary as unknown as Json,
-        created_at: new Date().toISOString(),
-      };
-      s.productComparisons.push(created);
-      return created;
+    return this.store.repositories.comparison.createComparison({
+      user_id: user.userId,
+      title: body.title ?? entries.map((e) => e.product.name).join(' vs '),
+      product_ids: uniqueIds,
+      compatibility_status: compatibilityStatus,
+      compatibility_warning: compatibilityWarning,
+      summary: summary as unknown as Json,
     });
-
-    return row;
   }
 
   @Get('comparisons')
   @ApiOperation({ summary: 'List saved product comparisons for the current user' })
-  listComparisons(@CurrentUser() user: AuthUserContext) {
-    const items = this.store
-      .readLocalState()
-      .productComparisons.filter((c) => c.user_id === user.userId)
-      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  async listComparisons(@CurrentUser() user: AuthUserContext) {
+    const items = await this.store.repositories.comparison.listComparisonsForUser(user.userId);
     return { items, total: items.length };
   }
 
   @Get('comparisons/:id')
   @ApiOperation({ summary: 'Get a specific product comparison' })
-  getComparison(@CurrentUser() user: AuthUserContext, @Param('id') id: string) {
-    const item = this.store.readLocalState().productComparisons.find((c) => c.id === id);
+  async getComparison(@CurrentUser() user: AuthUserContext, @Param('id') id: string) {
+    const item = await this.store.repositories.comparison.getComparisonById(id);
     if (!item) {
       throw new NotFoundException({
         errorCode: 'COMPARISON_NOT_FOUND',
@@ -183,8 +150,8 @@ export class ComparisonController {
 
   @Delete('comparisons/:id')
   @ApiOperation({ summary: 'Delete a saved product comparison' })
-  deleteComparison(@CurrentUser() user: AuthUserContext, @Param('id') id: string) {
-    const item = this.store.readLocalState().productComparisons.find((c) => c.id === id);
+  async deleteComparison(@CurrentUser() user: AuthUserContext, @Param('id') id: string) {
+    const item = await this.store.repositories.comparison.getComparisonById(id);
     if (!item) {
       throw new NotFoundException({
         errorCode: 'COMPARISON_NOT_FOUND',
@@ -194,9 +161,7 @@ export class ComparisonController {
     if (item.user_id !== user.userId) {
       throw new ForbiddenException({ errorCode: 'FORBIDDEN', message: 'Access denied.' });
     }
-    this.store.mutateLocalState((s) => {
-      s.productComparisons = s.productComparisons.filter((c) => c.id !== id);
-    });
+    await this.store.repositories.comparison.deleteComparison(id);
     return { deleted: true };
   }
 }
