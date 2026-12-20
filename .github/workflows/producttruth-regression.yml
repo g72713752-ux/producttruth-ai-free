@@ -21,11 +21,13 @@ jobs:
         with:
           node-version: '22.12.0'
           cache: 'pnpm'
-      - name: Install Chromium for end-to-end fixture pipeline tests
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends chromium
       - run: pnpm install --frozen-lockfile
+      - name: Install Playwright Chromium for end-to-end fixture pipeline tests
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          CHROMIUM_PATH="$(pnpm exec node -e "process.stdout.write(require('@playwright/test').chromium.executablePath())")"
+          echo "BROWSER_EXECUTABLE_PATH=$CHROMIUM_PATH" >> "$GITHUB_ENV"
+          echo "CHROME_EXECUTABLE_PATH=$CHROMIUM_PATH" >> "$GITHUB_ENV"
       - run: pnpm build
         env:
           DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/producttruth
@@ -33,6 +35,4 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - name: Run full unit & integration test suites
-        env:
-          CHROME_EXECUTABLE_PATH: /usr/bin/chromium
         run: pnpm test
