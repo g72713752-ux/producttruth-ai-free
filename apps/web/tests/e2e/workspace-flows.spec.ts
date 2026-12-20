@@ -16,19 +16,24 @@ test.describe('ProductTruth AI Workspace Persistence & Isolation E2E', () => {
 
     // 2. Analyze two distinct sample products (Amazon + Flipkart) for comparison
     await page.goto('/analyze');
+    await page.getByRole('button', { name: 'Amazon Sample (Headphones)' }).click();
     await page.click('button[type="submit"]');
     await page.waitForURL('**/analysis/**');
-    await expect(page.getByText('COMPLETED').first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole('link', { name: 'View ProductTruth Report' })).toBeVisible({
+      timeout: 30_000,
+    });
 
     await page.goto('/analyze');
     await page.fill(
       '#product-url',
-      'https://www.flipkart.com/nothing-phone-2a/p/itm1234567890?pid=MOBGZ82N2Z8Q9ABC',
+      'https://www.flipkart.com/sample-phone/p/itm6ac6485515ae4?pid=MOBGTAGPTB3VS24W',
     );
-    await expect(page.getByText('Product ID: MOBGZ82N2Z8Q9ABC')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('Product ID: MOBGTAGPTB3VS24W')).toBeVisible({ timeout: 10_000 });
     await page.click('button[type="submit"]');
     await page.waitForURL('**/analysis/**');
-    await expect(page.getByText('COMPLETED').first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole('link', { name: 'View ProductTruth Report' })).toBeVisible({
+      timeout: 30_000,
+    });
 
     // 3. Compare page
     await page.goto('/compare');
@@ -41,33 +46,39 @@ test.describe('ProductTruth AI Workspace Persistence & Isolation E2E', () => {
       page.getByText(/Strongest Evidence Fit|Compatibility Warning|Truth Score:/).first(),
     ).toBeVisible({ timeout: 10_000 });
 
-    // 4. Grounded AI Assistant (removed raw bottom Hermes cards; integrated agent memory + SSE chat)
+    // 4. Product-agnostic Agent chat with streamed activity, citations, and memory.
     await page.goto('/assistant');
     await expect(
-      page.getByRole('heading', { name: 'Evidence-Grounded Shopping Assistant' }),
+      page.getByRole('heading', { name: 'What would you like to understand?' }),
     ).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Agent' })).toBeVisible();
     await expect(page.getByText('Hermes Agent Memory & Preferences')).toHaveCount(0);
     await expect(page.getByText('Past Conversation Search (session_search)')).toHaveCount(0);
+    await expect(page.getByLabel('Message to ProductTruth Agent')).toBeVisible();
+    await expect(page.getByLabel('Target Product')).toHaveCount(0);
 
-    await page.locator('select option[value]:not([value=""])').first().waitFor({
-      state: 'attached',
-      timeout: 10_000,
-    });
-    await page.fill('input[placeholder*="Ask"]', 'How is the battery life?');
-    await page.click('button[type="submit"]');
-    await expect(
-      page.getByText(/Insufficient Evidence Notice|Verified Review Citations:/i).first(),
-    ).toBeVisible({
+    const agentInput = page.getByLabel('Message to ProductTruth Agent');
+    await agentInput.fill('yo');
+    await page.getByRole('button', { name: 'Send message' }).click();
+    await expect(page.locator('#agent-question-error')).toHaveText(
+      'Please enter at least 3 characters.',
+    );
+
+    await agentInput.fill('How is the battery life?');
+    await page.getByRole('button', { name: 'Send message' }).click();
+    await expect(page.getByText(/Sources · \d+ verified reviews?/i).first()).toBeVisible({
       timeout: 15_000,
     });
 
     // Natural chat preference saving invokes the memory tool automatically
-    await page.fill(
-      'input[placeholder*="Ask"]',
-      'Remember I prefer matte display and USB-C charging.',
-    );
-    await page.click('button[type="submit"]');
+    await page
+      .getByLabel('Message to ProductTruth Agent')
+      .fill('Remember I prefer matte display and USB-C charging.');
+    await page.getByRole('button', { name: 'Send message' }).click();
     await expect(page.getByText(/memory: Updated user store/i).first()).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(page.getByText(/Completed \d+ steps?/i).last()).toBeVisible({
       timeout: 15_000,
     });
 

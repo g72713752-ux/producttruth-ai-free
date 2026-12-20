@@ -24,6 +24,10 @@ export default defineConfig({
         QUEUE_MODE: 'in-memory',
         SCRAPING_PROVIDER: 'fixture',
         AI_PROVIDER: 'mock',
+        AGENT_ENABLED: 'true',
+        MEMORY_ENABLED: 'true',
+        MEMORY_USER_PROFILE_ENABLED: 'true',
+        MEMORY_WRITE_APPROVAL: 'false',
         API_PORT: '4000',
       },
     },
@@ -35,6 +39,7 @@ export default defineConfig({
       timeout: 60_000,
       env: {
         NEXT_PUBLIC_API_URL: 'http://localhost:4000/api/v1',
+        API_INTERNAL_URL: 'http://127.0.0.1:4000',
       },
     },
   ],

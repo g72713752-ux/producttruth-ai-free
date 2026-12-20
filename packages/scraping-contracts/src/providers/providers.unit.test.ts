@@ -46,4 +46,19 @@ describe('FixtureScrapingProvider & ScrapingProvider contract', () => {
       }),
     ).rejects.toThrow();
   });
+
+  it('refuses to associate a different product with an unrelated fixture dataset', async () => {
+    const provider = new FixtureScrapingProvider(FIXTURES_DIR);
+
+    await expect(
+      provider.start({
+        marketplace: 'amazon',
+        countryCode: 'IN',
+        productExternalId: 'B09OTHER123',
+        canonicalUrl: 'https://www.amazon.in/dp/B09OTHER123',
+        maxReviews: 20,
+        idempotencyKey: 'unsupported-sample',
+      }),
+    ).rejects.toThrow(/no matching sample dataset/i);
+  });
 });

@@ -1,16 +1,25 @@
 import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { loadConfig, hasLiveStagehandConfig, hasLiveSupabaseConfig } from '@producttruth/config';
+import {
+  loadConfig,
+  hasLiveBrowserConfig,
+  hasLiveStagehandConfig,
+  hasLiveSupabaseConfig,
+} from '@producttruth/config';
 import { pingWorkerRedis } from '@producttruth/worker';
 import { DataStoreService } from '../common/data-store.service';
+import { PipelineRunnerService } from '../jobs/pipeline-runner.service';
 
 @ApiTags('health')
 @Controller('health')
 export class HealthController {
-  constructor(private readonly store: DataStoreService) {}
+  constructor(
+    private readonly store: DataStoreService,
+    private readonly pipelineRunner: PipelineRunnerService,
+  ) {}
 
   @Get()
-  @ApiOperation({ summary: 'Combined service and Stagehand browser readiness summary' })
+  @ApiOperation({ summary: 'Combined service and local Chromium browser readiness summary' })
   getHealthSummary() {
     const config = loadConfig();
     return {
@@ -19,13 +28,24 @@ export class HealthController {
       persistenceMode: config.PERSISTENCE_MODE,
       queueMode: config.QUEUE_MODE,
       scrapingProvider: config.SCRAPING_PROVIDER,
-      browserProvider: config.STAGEHAND_BROWSER_PROVIDER,
-      stagehandEnabled: config.STAGEHAND_ENABLED,
+      browserProvider:
+        config.SCRAPING_PROVIDER === 'stagehand'
+          ? config.STAGEHAND_BROWSER_PROVIDER
+          : config.BROWSER_PROVIDER,
+      browserEnabled: config.BROWSER_ENABLED,
+      browserConfigured: hasLiveBrowserConfig(config),
+      stagehandEnabled: config.SCRAPING_PROVIDER === 'stagehand' && config.STAGEHAND_ENABLED,
       stagehandConfigured: hasLiveStagehandConfig(config),
       aiProvider: config.AI_PROVIDER,
       supabaseConfigured: hasLiveSupabaseConfig(config),
       timestamp: new Date().toISOString(),
     };
+  }
+
+  @Get('browser')
+  @ApiOperation({ summary: 'Check whether local Chromium is ready for live collection' })
+  async getBrowserAvailability() {
+    return this.pipelineRunner.getLiveBrowserAvailability();
   }
 
   @Get('live')
@@ -87,8 +107,13 @@ export class HealthController {
       persistenceMode: config.PERSISTENCE_MODE,
       queueMode: config.QUEUE_MODE,
       scrapingProvider: config.SCRAPING_PROVIDER,
-      browserProvider: config.STAGEHAND_BROWSER_PROVIDER,
-      stagehandEnabled: config.STAGEHAND_ENABLED,
+      browserProvider:
+        config.SCRAPING_PROVIDER === 'stagehand'
+          ? config.STAGEHAND_BROWSER_PROVIDER
+          : config.BROWSER_PROVIDER,
+      browserEnabled: config.BROWSER_ENABLED,
+      browserConfigured: hasLiveBrowserConfig(config),
+      stagehandEnabled: config.SCRAPING_PROVIDER === 'stagehand' && config.STAGEHAND_ENABLED,
       stagehandConfigured: hasLiveStagehandConfig(config),
       aiProvider: config.AI_PROVIDER,
       supabaseConfigured: hasLiveSupabaseConfig(config),

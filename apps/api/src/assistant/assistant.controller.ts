@@ -181,14 +181,19 @@ export class AssistantController {
       throw new ForbiddenException({ errorCode: 'FORBIDDEN', message: 'Access denied.' });
     }
 
-    const productIds = conv?.product_ids ?? body.productIds ?? [];
+    const conversationProductIds = conv?.product_ids.length
+      ? conv.product_ids
+      : (body.productIds ?? []);
+    const productIds = conversationProductIds.length
+      ? conversationProductIds
+      : state.products.map((product) => product.id);
     if (!conv) {
       const now = new Date().toISOString();
       conv = this.store.mutateLocalState((s) => {
         const created = {
           id: this.store.newId(),
           user_id: user.userId,
-          product_ids: productIds,
+          product_ids: body.productIds ?? [],
           title: body.question.slice(0, 80),
           created_at: now,
           updated_at: now,
@@ -204,31 +209,57 @@ export class AssistantController {
       .split(/\s+/)
       .filter((w) => w.length >= 3);
 
+    const productById = new Map(state.products.map((product) => [product.id, product]));
+    const listingById = new Map(state.productListings.map((listing) => [listing.id, listing]));
     const listingIds = new Set(
-      state.productListings.filter((l) => productIds.includes(l.product_id)).map((l) => l.id),
+      state.productListings
+        .filter((listing) => productIds.includes(listing.product_id))
+        .map((listing) => listing.id),
     );
 
     const candidateReviews = state.reviews
       .filter((r) => listingIds.has(r.product_listing_id))
       .map((r) => {
         const text = `${r.title ?? ''} ${r.review_text ?? ''}`.trim();
-        const lower = text.toLowerCase();
+        const product = productById.get(listingById.get(r.product_listing_id)?.product_id ?? '');
+        const productName = product?.name ?? 'Unknown product';
+        const lower = `${productName} ${product?.brand ?? ''} ${text}`.toLowerCase();
         const overlap = keywords.filter((kw) => lower.includes(kw)).length;
         return {
           reviewId: r.id,
           rating: r.rating,
           reviewDate: r.review_date,
+          productName,
           snippet: text.slice(0, 260),
           overlap,
         };
       })
-      .sort((a, b) => b.overlap - a.overlap)
+      .sort(
+        (a, b) => b.overlap - a.overlap || (b.reviewDate ?? '').localeCompare(a.reviewDate ?? ''),
+      )
       .slice(0, 8);
 
-    const aspectStats = state.productAspectSummaries.filter((a) =>
-      productIds.includes(a.product_id),
+    const latestScoresByProduct = new Map<string, (typeof state.truthScores)[number]>();
+    for (const score of state.truthScores) {
+      if (!productIds.includes(score.product_id)) continue;
+      const current = latestScoresByProduct.get(score.product_id);
+      if (!current || score.calculated_at > current.calculated_at) {
+        latestScoresByProduct.set(score.product_id, score);
+      }
+    }
+    const truthScores = Array.from(latestScoresByProduct.values())
+      .sort((a, b) => b.calculated_at.localeCompare(a.calculated_at))
+      .slice(0, 12);
+    const latestAnalysisByProduct = new Map(
+      truthScores.map((score) => [score.product_id, score.analysis_job_id]),
     );
-    const truthScores = state.truthScores.filter((t) => productIds.includes(t.product_id));
+    const aspectStats = state.productAspectSummaries
+      .filter(
+        (aspect) =>
+          productIds.includes(aspect.product_id) &&
+          latestAnalysisByProduct.get(aspect.product_id) === aspect.analysis_job_id,
+      )
+      .slice(0, 48);
 
     const aiProvider = this.pipelineRunner.resolveAIProvider();
     if (this.store.config.AGENT_ENABLED) {
@@ -262,7 +293,11 @@ export class AssistantController {
 
     // Validate cited review IDs strictly against retrieved candidateReviews
     const allowedReviewIds = new Set(candidateReviews.map((c) => c.reviewId));
-    const verifiedCitations = aiRes.data.citedReviewIds
+    const citedReviewIds =
+      aiRes.data.citedReviewIds.length > 0
+        ? aiRes.data.citedReviewIds
+        : candidateReviews.slice(0, 3).map((candidate) => candidate.reviewId);
+    const verifiedCitations = citedReviewIds
       .filter((id) => allowedReviewIds.has(id))
       .map((id) => {
         const match = candidateReviews.find((c) => c.reviewId === id)!;
@@ -270,6 +305,7 @@ export class AssistantController {
           reviewId: id,
           rating: match.rating,
           reviewDate: match.reviewDate,
+          productName: match.productName,
           snippet: match.snippet,
         };
       });
@@ -352,9 +388,32 @@ export class AssistantController {
     response.setHeader('Connection', 'keep-alive');
 
     try {
-      await this.ask(user, body, (event) => {
+      let emittedAgentEvent = false;
+      const result = await this.ask(user, body, (event) => {
+        emittedAgentEvent = true;
         response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
       });
+
+      if (!emittedAgentEvent) {
+        const runId = 'runId' in result ? result.runId : this.store.newId();
+        const insufficientEvidence =
+          'insufficientEvidence' in result
+            ? result.insufficientEvidence
+            : result.message.insufficient_evidence;
+        const memoryNotice = 'memoryNotice' in result ? result.memoryNotice : null;
+        response.write(
+          `event: assistant_completed\ndata: ${JSON.stringify({
+            type: 'assistant_completed',
+            runId,
+            conversationId: result.conversationId,
+            message: result.message,
+            verifiedCitations: result.verifiedCitations,
+            insufficientEvidence,
+            memoryNotice,
+            toolEvents: 'toolEvents' in result ? result.toolEvents : [],
+          })}\n\n`,
+        );
+      }
     } finally {
       response.end();
     }

@@ -326,7 +326,11 @@ export class MockAIProvider implements AIProvider {
     );
     let toolCalls: AgentTurnResponse['toolCalls'] = [];
 
-    if (toolNames.has('memory') && !usedTools.has('memory') && /\bremember\b/i.test(question)) {
+    if (
+      toolNames.has('memory') &&
+      !usedTools.has('memory') &&
+      /^\s*(?:please\s+)?remember\s+\S/i.test(question)
+    ) {
       const preference = question
         .replace(/^.*?\bremember\s+/i, '')
         .replace(/^i\s+/i, '')
@@ -380,7 +384,7 @@ export class MockAIProvider implements AIProvider {
                   .join(' | ')}`
               : 'There is insufficient stored review evidence to answer this question reliably.',
           insufficientEvidence: evidenceReviews.length === 0,
-          citedReviewIds: [],
+          citedReviewIds: evidenceReviews.slice(0, 3).map((review) => review.reviewId),
           keyTakeaways: evidenceReviews.slice(0, 3).map((review) => review.snippet),
         });
 

@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Patch, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import { AuthGuard, CurrentUser } from '../auth/auth.guards';
+import { AgentRuntimeService } from '../agent-runtime/agent-runtime.service';
 import { DataStoreService } from '../common/data-store.service';
 import type { AuthUserContext } from '../common/data-store.types';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
@@ -16,7 +17,10 @@ export const UpdateProfileSchema = z.object({
 @UseGuards(AuthGuard)
 @Controller('users')
 export class UsersController {
-  constructor(private readonly store: DataStoreService) {}
+  constructor(
+    private readonly store: DataStoreService,
+    private readonly agent: AgentRuntimeService,
+  ) {}
 
   @Patch('me')
   @ApiOperation({ summary: 'Update authenticated user profile' })
@@ -61,6 +65,7 @@ export class UsersController {
     if (this.store.supabaseAdmin) {
       const { error } = await this.store.supabaseAdmin.auth.admin.deleteUser(user.userId);
       if (error) throw error;
+      this.agent.clearUserMemory(user.userId);
       return { deleted: true };
     }
 
@@ -83,6 +88,7 @@ export class UsersController {
       state.analysisJobs = state.analysisJobs.filter((j) => j.user_id !== user.userId);
     });
 
+    this.agent.clearUserMemory(user.userId);
     return { deleted: true };
   }
 }

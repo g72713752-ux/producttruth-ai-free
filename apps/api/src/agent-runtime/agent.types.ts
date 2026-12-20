@@ -11,6 +11,7 @@ export interface VerifiedCitation {
   reviewId: string;
   rating: number | null;
   reviewDate: string | null;
+  productName?: string;
   snippet: string;
 }
 
@@ -103,6 +104,7 @@ export interface GroundingContextCandidate {
   reviewId: string;
   rating: number | null;
   reviewDate: string | null;
+  productName?: string;
   snippet: string;
   overlap: number;
 }

@@ -301,7 +301,13 @@ export type ProductInsightRow = {
   id: string;
   product_id: string;
   analysis_job_id: string;
-  insight_type: 'STRENGTH' | 'WEAKNESS' | 'TREND' | 'SUSPICIOUS_ACTIVITY' | 'RECOMMENDATION';
+  insight_type:
+    | 'STRENGTH'
+    | 'WEAKNESS'
+    | 'TREND'
+    | 'SUSPICIOUS_ACTIVITY'
+    | 'RECOMMENDATION'
+    | 'FEATURE_REQUEST';
   title: string;
   summary: string;
   aspect: string | null;

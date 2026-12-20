@@ -8,10 +8,13 @@ import {
   Bot,
   CheckCircle2,
   ExternalLink,
+  FileDown,
+  Lightbulb,
+  Printer,
   ShieldAlert,
   TrendingUp,
 } from 'lucide-react';
-import { apiFetch } from '@/lib/api-client';
+import { apiFetch, getApiBaseUrl, getStoredToken } from '@/lib/api-client';
 import { Badge, Button, Card, Input } from '@/components/ui/primitives';
 
 export interface ReportPayload {
@@ -108,7 +111,7 @@ export function ProductHeader({
           {report.product.brand ?? 'Unspecified'}
         </p>
       </div>
-      <div className="flex flex-wrap gap-2">
+      <div className="report-noprint flex flex-wrap gap-2">
         <Link href={`/products/${report.product.id}/reviews`}>
           <Button variant="outline" size="sm">
             Review Explorer
@@ -374,6 +377,52 @@ export function TopWeaknesses({ report }: { report: ReportPayload }) {
   );
 }
 
+export function FeatureRequestEvidence({ report }: { report: ReportPayload }) {
+  const requests = report.insights.filter((insight) => insight.insight_type === 'FEATURE_REQUEST');
+  return (
+    <Card className="space-y-3">
+      <div className="flex items-center gap-2">
+        <Lightbulb className="h-4 w-4 text-amber-600" />
+        <h2 className="text-base font-semibold">Customer Feature Requests</h2>
+      </div>
+      {requests.length === 0 ? (
+        <p className="text-sm text-slate-500">
+          No explicit feature requests were found in the qualified reviews.
+        </p>
+      ) : (
+        requests.map((request) => (
+          <div key={request.id} className="space-y-3">
+            <p className="text-sm text-slate-600 dark:text-slate-300">{request.summary}</p>
+            <ul className="space-y-2">
+              {request.evidence_snippets.map((snippet, index) => {
+                const reviewId = request.review_ids[index];
+                return (
+                  <li
+                    key={`${request.id}-${reviewId ?? index}`}
+                    className="rounded-lg bg-amber-50/60 p-3 text-sm dark:bg-amber-950/20"
+                  >
+                    <blockquote className="border-l-2 border-amber-500 pl-2 text-xs italic text-slate-600 dark:text-slate-300">
+                      &ldquo;{snippet}&rdquo;
+                    </blockquote>
+                    {reviewId && (
+                      <Link
+                        className="mt-2 inline-block text-xs font-medium text-sky-700 hover:underline dark:text-sky-300"
+                        href={`/products/${report.product.id}/reviews?reviewId=${encodeURIComponent(reviewId)}`}
+                      >
+                        Inspect source review
+                      </Link>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ))
+      )}
+    </Card>
+  );
+}
+
 export function SuspiciousActivity({ report }: { report: ReportPayload }) {
   const suspicious = report.insights.filter((i) => i.insight_type === 'SUSPICIOUS_ACTIVITY');
   return (
@@ -432,7 +481,7 @@ export function ReviewTimeline({ report }: { report: ReportPayload }) {
 
 export function EvidenceExplorer({ productId }: { productId: string }) {
   return (
-    <Card className="flex items-center justify-between">
+    <Card className="report-noprint flex items-center justify-between">
       <div>
         <h2 className="text-base font-semibold">Verify Individual Review Evidence</h2>
         <p className="text-xs text-slate-500">
@@ -472,7 +521,7 @@ export function ProductAssistant({ productId }: { productId: string }) {
   }
 
   return (
-    <Card className="space-y-3">
+    <Card className="report-noprint space-y-3">
       <div className="flex items-center gap-2">
         <Bot className="h-4 w-4 text-sky-600" />
         <h2 className="text-base font-semibold">Ask About This Product (Evidence-Grounded)</h2>
@@ -513,8 +562,50 @@ export function ProductReport({
   report: ReportPayload;
   onSaveToggle?: () => void;
 }) {
+  const [exportingCsv, setExportingCsv] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  async function handleCsvExport() {
+    setExportingCsv(true);
+    setExportError(null);
+    try {
+      const token = getStoredToken();
+      const response = await fetch(
+        `${getApiBaseUrl()}/products/${encodeURIComponent(report.product.id)}/report.csv`,
+        { headers: token ? { Authorization: `Bearer ${token}` } : undefined },
+      );
+      if (!response.ok) throw new Error('Unable to export report CSV.');
+
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `producttruth-report-${report.product.id}.csv`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : 'Unable to export report CSV.');
+    } finally {
+      setExportingCsv(false);
+    }
+  }
+
   return (
-    <div className="space-y-6">
+    <div className="product-report space-y-6">
+      <div className="report-export-controls report-noprint flex flex-wrap justify-end gap-2">
+        <Button variant="outline" size="sm" onClick={handleCsvExport} disabled={exportingCsv}>
+          <FileDown className="h-4 w-4" />
+          {exportingCsv ? 'Preparing CSV…' : 'Download CSV'}
+        </Button>
+        <Button variant="outline" size="sm" onClick={() => window.print()}>
+          <Printer className="h-4 w-4" />
+          Save as PDF
+        </Button>
+      </div>
+      {exportError && (
+        <p className="report-noprint text-right text-sm text-red-600" role="alert">
+          {exportError}
+        </p>
+      )}
       <ProductHeader report={report} onSaveToggle={onSaveToggle} />
       <div className="grid gap-4 md:grid-cols-3">
         <TruthScoreCard report={report} />
@@ -529,6 +620,7 @@ export function ProductReport({
         <TopStrengths report={report} />
         <TopWeaknesses report={report} />
       </div>
+      <FeatureRequestEvidence report={report} />
       <div className="grid gap-4 md:grid-cols-2">
         <SuspiciousActivity report={report} />
         <ReviewTimeline report={report} />

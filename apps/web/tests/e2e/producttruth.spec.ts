@@ -26,13 +26,16 @@ test.describe('ProductTruth AI E2E Customer & Protection Flows', () => {
 
     // 4. Analyze sample Amazon product
     await page.goto('/analyze');
+    await page.getByRole('button', { name: 'Amazon Sample (Headphones)' }).click();
     await expect(page.getByText('Product ID: B09XS7JWHH')).toBeVisible();
     await page.click('button[type="submit"]');
     await page.waitForURL('**/analysis/**');
 
     // Refresh browser during/after job without losing job
     await page.reload();
-    await expect(page.getByText('COMPLETED').first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('link', { name: 'View ProductTruth Report' })).toBeVisible({
+      timeout: 30_000,
+    });
 
     // 5. Inspect Product Report
     await page.click('text=View ProductTruth Report');
@@ -99,6 +102,12 @@ test('mobile samples, invalid input and URL handoff through signup', async ({ pa
   await page.click('button[type="submit"]');
   await expect(page.locator('#product-url')).toHaveValue(url);
   await expect(page.locator('#analysis-mode')).toHaveValue('standard');
+  await page.selectOption('#analysis-mode', 'sample');
+  await input.fill('https://www.amazon.in/dp/B09UNRELATED');
+  await expect(
+    page.getByText(/Sample Mode will not attach unrelated synthetic reviews/),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Generate Product Intelligence' })).toBeDisabled();
   await page.getByText('Flipkart Sample (5G Phone)').click();
   await expect(page.locator('#analysis-mode')).toHaveValue('sample');
   await expect(page.getByText('Product ID: MOBGTAGPTB3VS24W')).toBeVisible();

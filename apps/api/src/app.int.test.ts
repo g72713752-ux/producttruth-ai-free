@@ -18,8 +18,8 @@ describe('ProductTruth AI API Integration Suite', () => {
     process.env.PERSISTENCE_MODE = 'local-memory';
     process.env.QUEUE_MODE = 'in-memory';
     process.env.SCRAPING_PROVIDER = 'fixture';
-    process.env.STAGEHAND_ENABLED = 'true';
-    process.env.STAGEHAND_BROWSER_PROVIDER = 'local';
+    process.env.STAGEHAND_ENABLED = 'false';
+    process.env.BROWSER_PROVIDER = 'local';
     process.env.AI_PROVIDER = 'mock';
 
     const moduleRef = await Test.createTestingModule({
@@ -83,6 +83,28 @@ describe('ProductTruth AI API Integration Suite', () => {
       .get('/api/v1/admin/overview')
       .set('Authorization', `Bearer ${admin.accessToken}`)
       .expect(200);
+
+    const mismatchedSample = await request(http)
+      .post('/api/v1/analyze')
+      .set('Authorization', `Bearer ${user1.accessToken}`)
+      .send({
+        url: 'https://www.amazon.in/dp/B000000000',
+        mode: 'sample',
+        reviewLimit: 20,
+      })
+      .expect(400);
+    expect(mismatchedSample.body.errorCode).toBe('SAMPLE_PRODUCT_NOT_SUPPORTED');
+
+    const unavailableLive = await request(http)
+      .post('/api/v1/analyze')
+      .set('Authorization', `Bearer ${user1.accessToken}`)
+      .send({
+        url: 'https://www.amazon.in/dp/B09XS7JWHH',
+        mode: 'standard',
+        reviewLimit: 20,
+      })
+      .expect(503);
+    expect(unavailableLive.body.errorCode).toBe('LIVE_BROWSER_UNAVAILABLE');
 
     // User1 creates an analysis job; User2 cannot read or cancel it
     const analyzeRes = await request(http)
@@ -164,6 +186,21 @@ describe('ProductTruth AI API Integration Suite', () => {
     expect(report.body.truthScore.truth_score).toBeGreaterThan(50);
     expect(report.body.aspectSummaries.length).toBeGreaterThan(0);
     expect(report.body.insights.length).toBeGreaterThan(0);
+    expect(
+      report.body.insights.some(
+        (insight: { insight_type: string }) => insight.insight_type === 'FEATURE_REQUEST',
+      ),
+    ).toBe(true);
+
+    await request(http).get(`/api/v1/products/${amzJob.body.productId}/report.csv`).expect(401);
+    const reportCsv = await request(http)
+      .get(`/api/v1/products/${amzJob.body.productId}/report.csv`)
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .expect(200)
+      .expect('Content-Type', /text\/csv/);
+    expect(reportCsv.text).toContain('review_id');
+    expect(reportCsv.text).toContain('sentiment_label');
+    expect(reportCsv.text).toContain('aspect_evidence');
 
     // Filter reviews in Review Explorer
     const reviewsRes = await request(http)
@@ -173,6 +210,15 @@ describe('ProductTruth AI API Integration Suite', () => {
     expect(reviewsRes.body.items.length).toBeGreaterThan(0);
     expect(reviewsRes.body.items[0].source).toBeDefined();
     expect(reviewsRes.body.items[0].classification).toBeDefined();
+    expect(reportCsv.text).toContain(reviewsRes.body.items[0].source.id);
+    const citedReview = await request(http)
+      .get(
+        `/api/v1/products/${amzJob.body.productId}/reviews?reviewId=${encodeURIComponent(reviewsRes.body.items[0].source.id)}`,
+      )
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .expect(200);
+    expect(citedReview.body.items).toHaveLength(1);
+    expect(citedReview.body.items[0].source.id).toBe(reviewsRes.body.items[0].source.id);
 
     // 2. Analyze Flipkart sample product & compare both
     const fkJob = await request(http)
@@ -202,6 +248,12 @@ describe('ProductTruth AI API Integration Suite', () => {
       .expect(201);
     expect(compareRes.body.compatibility_status).toBe('COMPATIBLE');
     expect(compareRes.body.summary.products).toHaveLength(2);
+    expect(
+      compareRes.body.summary.products.every(
+        (product: { aspects: unknown[]; topComplaints: unknown[] }) =>
+          Array.isArray(product.aspects) && Array.isArray(product.topComplaints),
+      ),
+    ).toBe(true);
 
     // 3. Evidence-grounded assistant query
     const askRes = await request(http)
@@ -215,6 +267,14 @@ describe('ProductTruth AI API Integration Suite', () => {
 
     expect(askRes.body.verifiedCitations.length).toBeGreaterThan(0);
     expect(askRes.body.message.insufficient_evidence).toBe(false);
+
+    const streamRes = await request(http)
+      .post('/api/v1/assistant/ask/stream')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .send({ question: 'Which analyzed products have positive battery feedback?' })
+      .expect(200);
+    expect(streamRes.text).toContain('event: assistant_completed');
+    expect(streamRes.text).toContain('"verifiedCitations"');
   });
 
   it('enforces Data Lab quotas, export authorization, BYOK encryption, and admin kill switch', async () => {
@@ -273,7 +333,8 @@ describe('ProductTruth AI API Integration Suite', () => {
       .set('Authorization', `Bearer ${user1.accessToken}`)
       .expect(200);
     expect(quotaRes.body.browserProvider).toBe('local');
-    expect(quotaRes.body.stagehandEnabled).toBe(true);
+    expect(quotaRes.body.browserEnabled).toBe(false);
+    expect(quotaRes.body.stagehandEnabled).toBe(false);
 
     // Admin kill switch blocks live standard scraping while keeping sample mode active
     await request(http)
@@ -303,7 +364,7 @@ describe('ProductTruth AI API Integration Suite', () => {
       .expect(201);
   });
 
-  it('exposes Stagehand browser health on /health and admin /browser-health without leaking secrets', async () => {
+  it('reports the selected browser provider and fixture health without leaking secrets', async () => {
     const http = app.getHttpServer();
     const admin = authService.localSignUp({
       email: 'health-admin@example.com',
@@ -313,7 +374,10 @@ describe('ProductTruth AI API Integration Suite', () => {
 
     const healthRes = await request(http).get('/api/v1/health').expect(200);
     expect(healthRes.body.browserProvider).toBe('local');
-    expect(healthRes.body.stagehandEnabled).toBe(true);
+    expect(healthRes.body.browserConfigured).toBe(false);
+    expect(healthRes.body.stagehandEnabled).toBe(false);
+    const browserAvailability = await request(http).get('/api/v1/health/browser').expect(200);
+    expect(browserAvailability.body.liveAvailable).toBe(false);
 
     const browserHealthRes = await request(http)
       .get('/api/v1/admin/browser-health')
@@ -321,5 +385,6 @@ describe('ProductTruth AI API Integration Suite', () => {
       .expect(200);
     expect(browserHealthRes.body.healthy).toBe(true);
     expect(browserHealthRes.body.browserProvider).toBe('local');
+    expect(browserHealthRes.body.provider).toBe('fixture');
   });
 });

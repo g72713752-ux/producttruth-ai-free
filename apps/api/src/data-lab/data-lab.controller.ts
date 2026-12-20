@@ -11,12 +11,17 @@ import {
   Param,
   Post,
   Res,
+  ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { MarketplaceResolutionError, MarketplaceResolver } from '@producttruth/scraping-contracts';
+import {
+  isSupportedSampleProduct,
+  MarketplaceResolutionError,
+  MarketplaceResolver,
+} from '@producttruth/scraping-contracts';
 import { AuthGuard, CurrentUser } from '../auth/auth.guards';
 import { DataStoreService } from '../common/data-store.service';
 import type { AuthUserContext } from '../common/data-store.types';
@@ -88,8 +93,14 @@ export class DataLabController {
     return {
       ...snapshot,
       scrapingProvider: this.store.config.SCRAPING_PROVIDER,
-      browserProvider: this.store.config.STAGEHAND_BROWSER_PROVIDER,
-      stagehandEnabled: this.store.config.STAGEHAND_ENABLED,
+      browserProvider:
+        this.store.config.SCRAPING_PROVIDER === 'stagehand'
+          ? this.store.config.STAGEHAND_BROWSER_PROVIDER
+          : this.store.config.BROWSER_PROVIDER,
+      browserEnabled:
+        this.store.config.SCRAPING_PROVIDER === 'browser' && this.store.config.BROWSER_ENABLED,
+      stagehandEnabled:
+        this.store.config.SCRAPING_PROVIDER === 'stagehand' && this.store.config.STAGEHAND_ENABLED,
     };
   }
 
@@ -150,11 +161,36 @@ export class DataLabController {
       throw error;
     }
 
+    if (
+      body.mode === 'sample' &&
+      !isSupportedSampleProduct({
+        marketplace: resolved.marketplace,
+        countryCode: resolved.countryCode,
+        productExternalId: resolved.externalProductId,
+      })
+    ) {
+      throw new BadRequestException({
+        errorCode: 'SAMPLE_PRODUCT_NOT_SUPPORTED',
+        message:
+          'Sample mode only supports labeled demo products. Choose a sample preset or switch to Live Mode for this URL.',
+      });
+    }
+
     this.budgetQuota.assertCanStartAnalysis({
       userId: user.userId,
       mode: body.mode,
       requestedReviewLimit: body.reviewLimit,
     });
+
+    if (body.mode === 'standard') {
+      const browser = await this.pipelineRunner.getLiveBrowserAvailability();
+      if (!browser.liveAvailable) {
+        throw new ServiceUnavailableException({
+          errorCode: 'LIVE_BROWSER_UNAVAILABLE',
+          message: browser.message,
+        });
+      }
+    }
 
     const now = new Date().toISOString();
     const { jobId, productId } = this.store.mutateLocalState((state) => {

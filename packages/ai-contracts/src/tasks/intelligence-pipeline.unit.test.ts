@@ -55,6 +55,7 @@ describe('ProductIntelligencePipeline & AI Providers', () => {
     expect(trends.sufficientData).toBe(true);
 
     const insights = pipeline.buildEvidenceInsights({
+      reviews: records,
       aspectSummaries,
       reviewAspects,
       suspiciousReport: suspicious,
@@ -65,6 +66,51 @@ describe('ProductIntelligencePipeline & AI Providers', () => {
     expect(strength).toBeDefined();
     expect(strength?.reviewIds.length).toBeGreaterThan(0);
     expect(strength?.evidenceSnippets.length).toBeGreaterThan(0);
+  });
+
+  it('creates feature-request insights only from qualified, customer-authored evidence', async () => {
+    const pipeline = new ProductIntelligencePipeline(new MockAIProvider());
+    const insights = pipeline.buildEvidenceInsights({
+      reviews: [
+        {
+          id: 'review-request',
+          text: 'I wish this device had a longer battery life.',
+          qualityClassification: 'QUALIFIED',
+          qualityReasonCodes: [],
+        },
+        {
+          id: 'review-unqualified',
+          text: 'Please add a larger screen.',
+          qualityClassification: 'LOW_INFORMATION',
+          qualityReasonCodes: [],
+        },
+      ],
+      aspectSummaries: [],
+      reviewAspects: [],
+      suspiciousReport: {
+        suspicionLevel: 'LOW_SUSPICION',
+        patterns: [],
+      },
+      trendReport: {
+        sufficientData: false,
+        recentWindowStart: null,
+        recentWindowEnd: null,
+        recentReviewCount: 0,
+        olderReviewCount: 0,
+        recentPositiveRate: null,
+        olderPositiveRate: null,
+        recentNegativeRate: null,
+        olderNegativeRate: null,
+        negativeComplaintDelta: null,
+        summary: 'Insufficient dated reviews to analyze trends.',
+      },
+    });
+
+    const featureRequest = insights.find((insight) => insight.insightType === 'FEATURE_REQUEST');
+    expect(featureRequest?.reviewIds).toEqual(['review-request']);
+    expect(featureRequest?.evidenceSnippets).toEqual([
+      'I wish this device had a longer battery life.',
+    ]);
   });
 
   it('rejects prompt injection attempts and invalid AI JSON outputs', async () => {

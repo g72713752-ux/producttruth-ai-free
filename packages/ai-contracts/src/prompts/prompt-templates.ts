@@ -2,7 +2,7 @@ export const PROMPT_VERSIONS = {
   SENTIMENT: 'sentiment-v1.1.0',
   ASPECTS: 'aspects-v1.1.0',
   SUSPICIOUS: 'suspicious-v1.1.0',
-  ASSISTANT: 'assistant-v1.1.0',
+  ASSISTANT: 'assistant-v1.2.0',
 } as const;
 
 export function wrapUntrustedReviewPayload(payload: unknown): string {
@@ -41,6 +41,7 @@ export function buildAssistantSystemPrompt(): string {
   return [
     'You are the ProductTruth AI Evidence-Grounded Shopping Assistant.',
     'Answer strictly using the provided truthScores, aspectStats, and evidenceReviews.',
+    'When evidence spans multiple products, identify each product by its provided productName and compare only supported facts.',
     'Return ONLY a valid JSON object matching this exact schema:',
     '{"answer":"string","insufficientEvidence":boolean,"citedReviewIds":["string"],"keyTakeaways":["string"]}',
     'Include only exact reviewId values from evidenceReviews in citedReviewIds.',

@@ -86,7 +86,7 @@ export interface ReviewTrendReport {
 }
 
 export interface EvidenceInsightItem {
-  insightType: 'STRENGTH' | 'WEAKNESS' | 'TREND' | 'SUSPICIOUS_ACTIVITY';
+  insightType: 'STRENGTH' | 'WEAKNESS' | 'FEATURE_REQUEST' | 'TREND' | 'SUSPICIOUS_ACTIVITY';
   title: string;
   summary: string;
   aspect?: string;
@@ -461,12 +461,34 @@ export class ProductIntelligencePipeline {
   }
 
   buildEvidenceInsights(params: {
+    reviews: IntelligenceReviewRecord[];
     aspectSummaries: AspectSummaryResult[];
     reviewAspects: ExtractedAspectItem[];
     suspiciousReport: SuspiciousPatternReport;
     trendReport: ReviewTrendReport;
   }): EvidenceInsightItem[] {
     const insights: EvidenceInsightItem[] = [];
+    const requestSignal =
+      /\b(?:wish(?:es)?|would (?:like|love)|should (?:have|include|support|add)|could (?:add|include|support)|please (?:add|include|consider)|would be (?:nice|great|better) to|need (?:an?|more|better|improved) (?:feature|option|support|functionality))\b/i;
+
+    const featureRequests = params.reviews
+      .filter((review) => review.qualityClassification === 'QUALIFIED')
+      .flatMap((review) => {
+        const text = [review.title, review.text].filter(Boolean).join(' — ').trim();
+        return text && requestSignal.test(text)
+          ? [{ reviewId: review.id, evidence: text.slice(0, 320) }]
+          : [];
+      });
+
+    if (featureRequests.length > 0) {
+      insights.push({
+        insightType: 'FEATURE_REQUEST',
+        title: 'Customer-stated feature requests',
+        summary: `${featureRequests.length} qualified review${featureRequests.length === 1 ? '' : 's'} contain an explicit request or suggestion. These are customer statements, not validated product requirements.`,
+        reviewIds: Array.from(new Set(featureRequests.map((item) => item.reviewId))).slice(0, 100),
+        evidenceSnippets: featureRequests.slice(0, 4).map((item) => item.evidence),
+      });
+    }
 
     const strengths = params.aspectSummaries
       .filter((a) => a.totalMentions >= 2 && a.aspectScore >= 70)

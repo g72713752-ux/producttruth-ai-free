@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api-client';
 import { AppShell } from '@/components/layout/AppShell';
 import { Badge, Button, Card, Input } from '@/components/ui/primitives';
@@ -67,14 +68,30 @@ export function AdminWorkspace({ activeSection }: { activeSection: AdminSection 
   });
   const [notice, setNotice] = useState<string | null>(null);
 
+  const { user } = useAuth();
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState('');
+  async function perform(action: () => Promise<void>) {
+    setBusy(true);
+    setFailure('');
+    setNotice(null);
+    try {
+      await action();
+    } catch (e) {
+      setFailure(e instanceof Error ? e.message : 'Could not complete the admin request.');
+    } finally {
+      setBusy(false);
+    }
+  }
   async function refresh() {
-    const [ov, jb, us, pr, lg, hl] = await Promise.all([
+    const [ov, jb, us, pr, lg, hl, quota] = await Promise.all([
       apiFetch<typeof overview>('/admin/overview'),
       apiFetch<{ items: typeof jobs }>('/admin/jobs'),
       apiFetch<{ items: typeof users }>('/admin/users'),
       apiFetch<{ providers: typeof providers }>('/admin/providers'),
       apiFetch<{ items: typeof auditLogs }>('/admin/audit-logs'),
       apiFetch<Record<string, unknown>>('/admin/system-health'),
+      apiFetch<{ policy: typeof quotaForm }>('/data-lab/quota'),
     ]);
     setOverview(ov);
     setJobs(jb.items);
@@ -82,11 +99,17 @@ export function AdminWorkspace({ activeSection }: { activeSection: AdminSection 
     setProviders(pr.providers);
     setAuditLogs(lg.items);
     setHealth(hl);
+    setQuotaForm({
+      reviewsPerProduct: quota.policy.reviewsPerProduct,
+      productsPerDay: quota.policy.productsPerDay,
+      concurrentJobs: quota.policy.concurrentJobs,
+      dailyReviews: quota.policy.dailyReviews,
+    });
   }
 
   useEffect(() => {
-    void refresh();
-  }, []);
+    if (user?.role === 'admin') void perform(refresh);
+  }, [user]);
 
   async function toggleKillSwitch(enable: boolean) {
     if (enable) {
@@ -139,6 +162,15 @@ export function AdminWorkspace({ activeSection }: { activeSection: AdminSection 
           ))}
         </nav>
 
+        {failure && (
+          <p className="text-sm text-red-600" role="alert">
+            {failure}{' '}
+            <button className="underline" onClick={() => perform(refresh)}>
+              Retry
+            </button>
+          </p>
+        )}
+        {busy && <p role="status">Updating console…</p>}
         {notice && (
           <div className="rounded-lg bg-sky-50 p-3 text-xs text-sky-900 dark:bg-sky-950/40 dark:text-sky-200">
             {notice}
@@ -185,10 +217,20 @@ export function AdminWorkspace({ activeSection }: { activeSection: AdminSection 
                 className="max-w-sm"
                 placeholder="Reason for kill switch..."
               />
-              <Button variant="danger" size="sm" onClick={() => void toggleKillSwitch(true)}>
+              <Button
+                variant="danger"
+                size="sm"
+                disabled={busy || !overview}
+                onClick={() => void perform(() => toggleKillSwitch(true))}
+              >
                 Activate Kill Switch
               </Button>
-              <Button variant="outline" size="sm" onClick={() => void toggleKillSwitch(false)}>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy || !overview}
+                onClick={() => void perform(() => toggleKillSwitch(false))}
+              >
                 Resume Scraping
               </Button>
             </div>
@@ -231,7 +273,13 @@ export function AdminWorkspace({ activeSection }: { activeSection: AdminSection 
         {activeSection === 'quotas' && (
           <Card className="space-y-4">
             <h2 className="text-base font-semibold">Configure Free-Tier Scraping Quotas</h2>
-            <form onSubmit={handleSaveQuotas} className="grid gap-3 sm:grid-cols-4">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!busy && overview) void perform(() => handleSaveQuotas(e));
+              }}
+              className="grid gap-3 sm:grid-cols-4"
+            >
               <div>
                 <label className="text-xs">Reviews / Product</label>
                 <Input
@@ -272,7 +320,9 @@ export function AdminWorkspace({ activeSection }: { activeSection: AdminSection 
                   }
                 />
               </div>
-              <Button type="submit">Update Quotas</Button>
+              <Button disabled={busy || !overview} type="submit">
+                Update Quotas
+              </Button>
             </form>
           </Card>
         )}
@@ -331,7 +381,7 @@ export function AdminWorkspace({ activeSection }: { activeSection: AdminSection 
         {activeSection === 'system-health' && (
           <Card className="space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold">System &amp; Stagehand Browser Health</h2>
+              <h2 className="text-base font-semibold">System &amp; Local Chromium Health</h2>
               {Boolean(
                 health &&
                 typeof health === 'object' &&

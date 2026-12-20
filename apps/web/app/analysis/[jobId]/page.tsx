@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { CheckCircle2, Loader2, XCircle } from 'lucide-react';
 import {
   JOB_STATUSES,
@@ -19,9 +19,11 @@ interface JobDetail {
   productName: string | null;
   marketplace: string | null;
   externalProductId: string | null;
+  canonicalUrl: string | null;
   status: JobStatus;
   progress: number;
   mode: string;
+  requested_review_limit: number;
   collected_review_count: number;
   qualified_review_count: number;
   rejected_review_count: number;
@@ -44,7 +46,7 @@ const STAGE_DESCRIPTIONS: Record<string, string> = {
   QUEUED: 'Waiting for background worker slot.',
   VALIDATING: 'Validating marketplace URL, product identity, and quotas.',
   SCRAPING:
-    'Collecting marketplace product metadata and verified review pages via Stagehand browser runtime.',
+    'Collecting marketplace product metadata and verified review pages with local Chromium.',
   INGESTING: 'Persisting immutable raw review dataset snapshots.',
   NORMALIZING: 'Normalizing review ratings, timestamps, and metadata.',
   DEDUPLICATING: 'Computing duplicate and suspicious review pattern checks.',
@@ -55,9 +57,11 @@ const STAGE_DESCRIPTIONS: Record<string, string> = {
 
 export default function JobProgressPage() {
   const params = useParams<{ jobId: string }>()!;
+  const router = useRouter();
   const jobId = params.jobId;
   const [job, setJob] = useState<JobDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -88,6 +92,28 @@ export default function JobProgressPage() {
     await apiFetch(`/jobs/${jobId}/cancel`, { method: 'POST' });
     const updated = await apiFetch<JobDetail>(`/jobs/${jobId}`);
     setJob(updated);
+  }
+
+  async function handleRetry() {
+    if (!job?.canonicalUrl) return;
+    setRetrying(true);
+    setError(null);
+    try {
+      const result = await apiFetch<{ jobId: string }>('/analyze', {
+        method: 'POST',
+        body: JSON.stringify({
+          url: job.canonicalUrl,
+          mode: job.mode,
+          reviewLimit: job.requested_review_limit,
+          idempotencyKey: crypto.randomUUID(),
+        }),
+      });
+      router.push(`/analysis/${result.jobId}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not retry this analysis.');
+    } finally {
+      setRetrying(false);
+    }
   }
 
   const currentIdx = job ? PIPELINE_STAGES.indexOf(job.status) : 0;
@@ -187,6 +213,20 @@ export default function JobProgressPage() {
             )}
 
             <div className="flex flex-wrap gap-3">
+              {job.status === 'FAILED' && (
+                <>
+                  <Button disabled={retrying} onClick={handleRetry}>
+                    {retrying ? 'Retrying…' : job.mode === 'sample' ? 'Retry Sample' : 'Retry Live'}
+                  </Button>
+                  {job.mode !== 'sample' && (
+                    <Link
+                      href={`/analyze?sample=${job.marketplace === 'flipkart' ? 'flipkart-demo' : 'amazon-demo'}`}
+                    >
+                      <Button variant="outline">Try a labeled sample instead</Button>
+                    </Link>
+                  )}
+                </>
+              )}
               {!TERMINAL_JOB_STATUSES.has(job.status) && (
                 <Button variant="danger" size="sm" onClick={handleCancel}>
                   Cancel Job

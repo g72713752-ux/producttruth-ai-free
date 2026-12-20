@@ -18,6 +18,38 @@ interface FixtureRunRecord {
   cancelled: boolean;
 }
 
+export const SUPPORTED_SAMPLE_PRODUCTS = [
+  {
+    marketplace: 'amazon',
+    countryCode: 'IN',
+    productExternalId: 'B09XS7JWHH',
+    fixturePath: 'amazon/sony-wh1000xm5-sample.json',
+  },
+  {
+    marketplace: 'flipkart',
+    countryCode: 'IN',
+    productExternalId: 'MOBGTAGPTB3VS24W',
+    fixturePath: 'flipkart/nothing-phone-2a-sample.json',
+  },
+  {
+    marketplace: 'amazon',
+    countryCode: 'IN',
+    productExternalId: 'B0INSUFF01',
+    fixturePath: 'insufficient/low-volume-reviews.json',
+  },
+] as const;
+
+export function isSupportedSampleProduct(
+  product: Pick<ScrapingInput, 'marketplace' | 'countryCode' | 'productExternalId'>,
+): boolean {
+  return SUPPORTED_SAMPLE_PRODUCTS.some(
+    (sample) =>
+      sample.marketplace === product.marketplace &&
+      sample.countryCode === product.countryCode &&
+      sample.productExternalId === product.productExternalId,
+  );
+}
+
 export class FixtureScrapingProvider implements ScrapingProvider {
   readonly name = 'fixture';
   private readonly runs = new Map<string, FixtureRunRecord>();
@@ -28,6 +60,11 @@ export class FixtureScrapingProvider implements ScrapingProvider {
   async validateInput(input: ScrapingInput): Promise<void> {
     if (!input.productExternalId || !input.canonicalUrl) {
       throw new Error('FixtureScrapingProvider: productExternalId and canonicalUrl are required');
+    }
+    if (!isSupportedSampleProduct(input)) {
+      throw new Error(
+        'FixtureScrapingProvider: this product has no matching sample dataset; choose a supported demo product.',
+      );
     }
     if (input.maxReviews < 1 || input.maxReviews > 500) {
       throw new Error('FixtureScrapingProvider: maxReviews must be between 1 and 500');
@@ -118,14 +155,19 @@ export class FixtureScrapingProvider implements ScrapingProvider {
   }
 
   private loadFixtureItems(input: ScrapingInput): Record<string, unknown>[] {
-    let relativeFile = 'amazon/sony-wh1000xm5-sample.json';
-    if (input.marketplace === 'flipkart') {
-      relativeFile = 'flipkart/nothing-phone-2a-sample.json';
-    } else if (input.productExternalId === 'B0INSUFF01') {
-      relativeFile = 'insufficient/low-volume-reviews.json';
+    const sample = SUPPORTED_SAMPLE_PRODUCTS.find(
+      (candidate) =>
+        candidate.marketplace === input.marketplace &&
+        candidate.countryCode === input.countryCode &&
+        candidate.productExternalId === input.productExternalId,
+    );
+    if (!sample) {
+      throw new Error(
+        'FixtureScrapingProvider: this product has no matching sample dataset; choose a supported demo product.',
+      );
     }
 
-    const fullPath = resolve(this.fixturesRootDir, relativeFile);
+    const fullPath = resolve(this.fixturesRootDir, sample.fixturePath);
     const raw = JSON.parse(readFileSync(fullPath, 'utf8')) as {
       productName?: string;
       brand?: string;

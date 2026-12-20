@@ -68,6 +68,13 @@ export const EnvSchema = z.object({
   SUPABASE_PUBLISHABLE_KEY: z.string().optional().default(''),
   SUPABASE_SECRET_KEY: z.string().optional().default(''),
   SUPABASE_JWT_SECRET: z.string().optional().default(''),
+  LOCAL_AUTH_SIGNING_SECRET: z
+    .string()
+    .trim()
+    .refine((value) => value.length === 0 || value.length >= 32, {
+      message: 'LOCAL_AUTH_SIGNING_SECRET must contain at least 32 characters when set.',
+    })
+    .default(''),
   DATABASE_URL: z.string().optional().default(''),
   REDIS_URL: z.string().default('redis://localhost:6379'),
   SCRAPING_PROVIDER: z.enum(['fixture', 'browser', 'stagehand']).default('fixture'),

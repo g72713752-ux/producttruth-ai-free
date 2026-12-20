@@ -10,7 +10,11 @@ import {
   ProductIntelligencePipeline,
   type AIProvider,
 } from '@producttruth/ai-contracts';
-import { hasLiveAIConfig, hasLiveStagehandConfig } from '@producttruth/config';
+import {
+  hasLiveAIConfig,
+  hasLiveBrowserConfig,
+  hasLiveStagehandConfig,
+} from '@producttruth/config';
 import { createLogger } from '@producttruth/logger';
 import { calculateTruthScore, type ScoringReviewInput } from '@producttruth/scoring-engine';
 import {
@@ -26,7 +30,9 @@ import {
   type Marketplace,
 } from '@producttruth/shared-contracts';
 import { pingWorkerRedis, validateRedisUrl } from '@producttruth/worker';
+import type { WorkerBrowserModuleContext } from '@producttruth/worker/browser';
 import type { StagehandModuleContext } from '@producttruth/worker/stagehand';
+import { loadWorkerBrowserPackage } from './browser-loader';
 import { loadStagehandPackage } from './stagehand-loader';
 import { sha256Hex } from '../common/crypto';
 import { DataStoreService } from '../common/data-store.service';
@@ -45,6 +51,7 @@ function resolveFixturesDir(): string {
 export class PipelineRunnerService implements OnModuleDestroy {
   private readonly logger = createLogger({ service: 'api-pipeline-runner' });
   private bullQueue: Queue | null = null;
+  private browserModule: WorkerBrowserModuleContext | null = null;
   private stagehandModule: StagehandModuleContext | null = null;
   private stagehandFixtureOrigin: string | undefined;
 
@@ -68,7 +75,10 @@ export class PipelineRunnerService implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
-    await this.bullQueue?.close();
+    await Promise.all([
+      this.bullQueue?.close(),
+      this.browserModule?.sessionManager.closeAllSessions(),
+    ]);
   }
 
   configureStagehandFixtureOrigin(origin?: string): void {
@@ -86,24 +96,65 @@ export class PipelineRunnerService implements OnModuleDestroy {
     return this.stagehandModule;
   }
 
+  async getBrowserModule(): Promise<WorkerBrowserModuleContext> {
+    if (!this.browserModule) {
+      const pkg = await loadWorkerBrowserPackage();
+      this.browserModule = pkg.createWorkerBrowserModule(this.store.config);
+    }
+    return this.browserModule;
+  }
+
   async getBrowserHealth() {
+    if (hasLiveBrowserConfig(this.store.config)) {
+      return (await this.getBrowserModule()).getHealth();
+    }
     if (!hasLiveStagehandConfig(this.store.config)) {
       return {
         healthy: this.store.config.SCRAPING_PROVIDER === 'fixture',
         provider: this.store.config.SCRAPING_PROVIDER,
-        browserProvider: this.store.config.STAGEHAND_BROWSER_PROVIDER,
+        browserProvider:
+          this.store.config.SCRAPING_PROVIDER === 'stagehand'
+            ? this.store.config.STAGEHAND_BROWSER_PROVIDER
+            : this.store.config.BROWSER_PROVIDER,
         activeBrowsers: 0,
-        maxConcurrency: this.store.config.STAGEHAND_BROWSER_MAX_CONCURRENCY,
+        maxConcurrency:
+          this.store.config.SCRAPING_PROVIDER === 'stagehand'
+            ? this.store.config.STAGEHAND_BROWSER_MAX_CONCURRENCY
+            : this.store.config.BROWSER_MAX_CONCURRENCY,
         memoryRssMb: Math.round((process.memoryUsage().rss / 1024 / 1024) * 10) / 10,
         message:
           this.store.config.SCRAPING_PROVIDER === 'fixture'
-            ? 'Running in fixture sample mode (Stagehand live browser disabled).'
-            : 'Stagehand browser runtime disabled.',
+            ? 'Running in fixture sample mode (live browser scraping disabled).'
+            : this.store.config.SCRAPING_PROVIDER === 'browser'
+              ? 'Local Chromium scraping is selected but BROWSER_ENABLED=false.'
+              : 'Stagehand browser runtime disabled.',
         checkedAt: new Date().toISOString(),
       };
     }
     const mod = await this.getStagehandModule();
     return mod.getHealth();
+  }
+
+  async getLiveBrowserAvailability(): Promise<{ liveAvailable: boolean; message: string }> {
+    const config = this.store.config;
+    if (
+      config.SCRAPING_PROVIDER !== 'browser' ||
+      config.BROWSER_PROVIDER !== 'local' ||
+      !hasLiveBrowserConfig(config)
+    ) {
+      return {
+        liveAvailable: false,
+        message: 'Live local Chromium is not enabled and configured on this server.',
+      };
+    }
+
+    const health = await this.getBrowserHealth();
+    return {
+      liveAvailable: health.healthy,
+      message: health.healthy
+        ? 'Local Chromium is ready for live collection.'
+        : 'Local Chromium is unavailable. Choose a labeled sample or check the server browser setup.',
+    };
   }
 
   async enqueueAnalysisJob(jobId: string): Promise<void> {
@@ -168,10 +219,17 @@ export class PipelineRunnerService implements OnModuleDestroy {
 
       const scrapingJobId = this.store.newId();
       const now = new Date().toISOString();
-      const stagehandDetails =
-        scrapingProvider.name === 'stagehand'
-          ? (await this.getStagehandModule()).provider.getRunDetails(run.runId)
-          : undefined;
+      const browserModule =
+        scrapingProvider.name === 'hermes-browser' ? await this.getBrowserModule() : null;
+      const stagehandModule =
+        scrapingProvider.name === 'stagehand' ? await this.getStagehandModule() : null;
+      const browserDetails =
+        browserModule?.provider.getRunDetails(run.runId) ??
+        stagehandModule?.provider.getRunDetails(run.runId);
+      const browserProvider =
+        scrapingProvider.name === 'hermes-browser'
+          ? this.store.config.BROWSER_PROVIDER
+          : this.store.config.STAGEHAND_BROWSER_PROVIDER;
 
       this.store.mutateLocalState((state) => {
         state.scrapingJobs.push({
@@ -184,14 +242,16 @@ export class PipelineRunnerService implements OnModuleDestroy {
           status: run.status,
           requested_limit: job.requested_review_limit,
           idempotency_key: `${job.idempotency_key}:scrape`,
-          browser_provider:
+          browser_provider: browserDetails ? browserProvider : null,
+          current_page_number: browserDetails?.checkpoints.length ?? 0,
+          failed_review_count: browserDetails?.invalidRecords.length ?? 0,
+          blocked_reason: browserDetails?.blockedReason ?? null,
+          stagehand_version:
             scrapingProvider.name === 'stagehand'
-              ? this.store.config.STAGEHAND_BROWSER_PROVIDER
-              : null,
-          current_page_number: stagehandDetails?.checkpoints.length ?? 0,
-          failed_review_count: stagehandDetails?.invalidRecords.length ?? 0,
-          blocked_reason: stagehandDetails?.blockedReason ?? null,
-          stagehand_version: scrapingProvider.name === 'stagehand' ? '4.5.0' : null,
+              ? '4.5.0'
+              : scrapingProvider.name === 'hermes-browser'
+                ? 'hermes-cdp-1.0.0'
+                : null,
           created_at: now,
           updated_at: now,
         });
@@ -207,25 +267,30 @@ export class PipelineRunnerService implements OnModuleDestroy {
           started_at: run.startedAt,
           finished_at: run.status === 'SUCCEEDED' || run.status === 'FAILED' ? now : null,
           estimated_cost: run.estimatedCostUsd,
-          actual_cost: run.provider === 'fixture' || run.provider === 'stagehand' ? 0 : null,
+          actual_cost:
+            run.provider === 'fixture' ||
+            run.provider === 'stagehand' ||
+            run.provider === 'hermes-browser'
+              ? 0
+              : null,
           currency: 'USD',
-          error_code: stagehandDetails?.status === 'BLOCKED' ? 'ACCESS_BLOCKED' : null,
-          error_message: stagehandDetails?.blockedReason ?? null,
+          error_code: browserDetails?.status === 'BLOCKED' ? 'ACCESS_BLOCKED' : null,
+          error_message: browserDetails?.blockedReason ?? null,
           created_at: now,
         });
 
-        if (stagehandDetails) {
+        if (browserDetails) {
           const browserSessionRowId = this.store.newId();
           state.browserSessions.push({
             id: browserSessionRowId,
             scraping_job_id: scrapingJobId,
-            browser_provider: this.store.config.STAGEHAND_BROWSER_PROVIDER,
+            browser_provider: browserProvider,
             provider_session_id: null,
-            state: stagehandDetails.status === 'BLOCKED' ? 'FAILED' : 'CLOSED',
+            state: browserDetails.status === 'BLOCKED' ? 'FAILED' : 'CLOSED',
             started_at: run.startedAt,
             last_active_at: now,
             closed_at: now,
-            failure_reason: stagehandDetails.blockedReason ?? null,
+            failure_reason: browserDetails.blockedReason ?? null,
             created_at: now,
           });
           state.browserRuns.push({
@@ -235,19 +300,19 @@ export class PipelineRunnerService implements OnModuleDestroy {
             marketplace: listing.marketplace,
             adapter_version: 'v1.0.0',
             extraction_version: 'v1.0.0',
-            status: stagehandDetails.status,
-            pages_processed: stagehandDetails.metrics.pagesProcessed,
-            reviews_extracted: stagehandDetails.metrics.reviewsExtracted,
-            reviews_validated: stagehandDetails.metrics.reviewsValidated,
-            browser_startup_ms: stagehandDetails.metrics.browserStartupMs,
-            navigation_ms: stagehandDetails.metrics.navigationMs,
-            extract_ms: stagehandDetails.metrics.extractMs,
-            observe_ms: stagehandDetails.metrics.observeMs,
-            model_tokens_total: stagehandDetails.metrics.modelTokensTotal,
-            blocked_reason: stagehandDetails.blockedReason ?? null,
+            status: browserDetails.status,
+            pages_processed: browserDetails.metrics.pagesProcessed,
+            reviews_extracted: browserDetails.metrics.reviewsExtracted,
+            reviews_validated: browserDetails.metrics.reviewsValidated,
+            browser_startup_ms: browserDetails.metrics.browserStartupMs,
+            navigation_ms: browserDetails.metrics.navigationMs,
+            extract_ms: browserDetails.metrics.extractMs,
+            observe_ms: browserDetails.metrics.observeMs,
+            model_tokens_total: browserDetails.metrics.modelTokensTotal,
+            blocked_reason: browserDetails.blockedReason ?? null,
             created_at: now,
           });
-          for (const cp of stagehandDetails.checkpoints) {
+          for (const cp of browserDetails.checkpoints) {
             state.scrapingPageCheckpoints.push({
               id: this.store.newId(),
               scraping_job_id: scrapingJobId,
@@ -470,6 +535,7 @@ export class PipelineRunnerService implements OnModuleDestroy {
         90,
       );
       const insights = intelligence.buildEvidenceInsights({
+        reviews: intelligenceInputs,
         aspectSummaries,
         reviewAspects,
         suspiciousReport: suspicious,
@@ -706,16 +772,21 @@ export class PipelineRunnerService implements OnModuleDestroy {
 
     if (mode === 'byok') {
       throw new Error(
-        'BYOK mode is retired; live scraping uses server-managed Stagehand browser execution.',
+        'BYOK mode is retired; live scraping uses the server-managed local Chromium browser.',
       );
+    }
+
+    if (hasLiveBrowserConfig(this.store.config)) {
+      return (await this.getBrowserModule()).provider;
     }
 
     if (hasLiveStagehandConfig(this.store.config) || this.stagehandFixtureOrigin) {
       return (await this.getStagehandModule()).provider;
     }
 
-    // Explicit fixture mode when SCRAPING_PROVIDER=fixture and Stagehand is disabled
-    return new FixtureScrapingProvider(resolveFixturesDir());
+    throw new Error(
+      'Live browser scraping requires SCRAPING_PROVIDER=browser and BROWSER_ENABLED=true; refusing silent fallback to sample fixtures.',
+    );
   }
 
   resolveAIProvider(): AIProvider {

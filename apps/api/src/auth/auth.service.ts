@@ -1,7 +1,9 @@
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { resolve } from 'node:path';
 import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { DataStoreService } from '../common/data-store.service';
 import type { AuthUserContext } from '../common/data-store.types';
+import { getOrCreateLocalAuthSecret } from './local-auth-secret';
 
 interface LocalTokenPayload {
   sub: string;
@@ -15,10 +17,17 @@ export class AuthService {
   private readonly localSigningSecret: string;
 
   constructor(private readonly store: DataStoreService) {
-    this.localSigningSecret =
+    const configuredSecret =
+      store.config.LOCAL_AUTH_SIGNING_SECRET ||
       store.config.SUPABASE_JWT_SECRET ||
-      store.config.CREDENTIALS_ENCRYPTION_KEY ||
-      randomBytes(32).toString('base64url');
+      store.config.CREDENTIALS_ENCRYPTION_KEY;
+    this.localSigningSecret =
+      configuredSecret ||
+      (store.config.NODE_ENV !== 'test' && !store.isSupabaseMode
+        ? getOrCreateLocalAuthSecret(
+            resolve(process.cwd(), '.local-data', 'local-auth-signing-secret'),
+          )
+        : randomBytes(32).toString('base64url'));
   }
 
   async verifyAccessToken(token: string): Promise<AuthUserContext> {

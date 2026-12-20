@@ -7,7 +7,8 @@
   "exports": {
     ".": {
       "types": "./dist/main.d.ts",
-      "import": "./dist/main.js"
+      "import": "./dist/main.js",
+      "require": "./dist/main.cjs"
     },
     "./stagehand": {
       "types": "./dist/stagehand/index.d.ts",
@@ -39,9 +40,9 @@
     }
   },
   "scripts": {
-    "dev": "tsx watch src/main.ts",
-    "build": "tsup src/main.ts src/stagehand/index.ts src/stagehand/diagnostics/run-diagnostics.cli.ts src/pipeline/index.ts src/browser/index.ts --format esm,cjs --dts --clean",
-    "start": "node dist/main.js",
+    "dev": "tsx watch src/entry.ts",
+    "build": "tsup src/main.ts src/entry.ts src/stagehand/index.ts src/stagehand/diagnostics/run-diagnostics.cli.ts src/pipeline/index.ts src/browser/index.ts --format esm,cjs --dts --clean",
+    "start": "node dist/entry.js",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

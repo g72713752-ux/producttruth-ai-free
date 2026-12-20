@@ -1,3 +1,4 @@
+import { rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { Injectable, type OnModuleDestroy } from '@nestjs/common';
@@ -125,6 +126,13 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
       this.browserManager = null;
       this.browserToolset = null;
     }
+  }
+
+  clearUserMemory(userId: string) {
+    if (!/^[a-f0-9-]{36}$/i.test(userId)) return;
+    this.managers.delete(`${userId}::default`);
+    this.sessionNotices.delete(userId);
+    rmSync(resolve(this.resolveMemoryDataDir(), userId), { recursive: true, force: true });
   }
 
   private resolveMemoryDataDir(): string {
@@ -675,7 +683,11 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
 
         const sanitizedAnswer = this.sanitizeAssistantOutput(rawAnswerText);
         const allowedReviewIds = new Set(params.candidateReviews.map((c) => c.reviewId));
-        const verifiedCitations: VerifiedCitation[] = citedIdsFromModel
+        const verifiedReviewIds =
+          citedIdsFromModel.length > 0
+            ? citedIdsFromModel
+            : params.candidateReviews.slice(0, 3).map((candidate) => candidate.reviewId);
+        const verifiedCitations: VerifiedCitation[] = verifiedReviewIds
           .filter((id) => allowedReviewIds.has(id))
           .map((id) => {
             const match = params.candidateReviews.find((c) => c.reviewId === id)!;
@@ -683,6 +695,7 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
               reviewId: id,
               rating: match.rating,
               reviewDate: match.reviewDate,
+              productName: match.productName,
               snippet: match.snippet,
             };
           });

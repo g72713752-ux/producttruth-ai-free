@@ -19,6 +19,7 @@ import {
   Moon,
   Sun,
   ChartNoAxesCombined,
+  Printer,
   CheckCircle2,
   TriangleAlert,
 } from 'lucide-react';
@@ -113,29 +114,49 @@ function Marketplace({ amazon = false }: { amazon?: boolean }) {
   );
 }
 function Waves() {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 1500 480" preserveAspectRatio="none" className="waves">
-      <defs>
-        <linearGradient id="ribbon">
-          <stop stopColor="#5598ff" />
-          <stop offset=".35" stopColor="#91baff" stopOpacity="0" />
-          <stop offset=".65" stopColor="#c2acff" stopOpacity="0" />
-          <stop offset="1" stopColor="#9e79ff" />
-        </linearGradient>
-      </defs>
-      {Array.from({ length: 46 }, (_, i) => (
-        <path
-          key={i}
-          d={`M-30 ${92 + i * 6.3} C180 ${100 + i * 1.5} 206 ${440 - i * 3} 540 ${335 + i * 1.5} S960 ${380 + i} 1070 ${344 - i * 1.7} C1270 ${300 + i * 3} 1320 ${75 + i * 2} 1530 ${82 + i * 6}`}
-          stroke="url(#ribbon)"
-          strokeWidth="1.65"
-          strokeLinecap="round"
-          strokeDasharray="0.1 6"
-          fill="none"
-        />
-      ))}
-    </svg>
-  );
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const el = canvas.current!;
+    const draw = () => {
+      const w = el.clientWidth,
+        h = el.clientHeight;
+      const scale = Math.min(devicePixelRatio, 2);
+      el.width = w * scale;
+      el.height = h * scale;
+      const ctx = el.getContext('2d')!;
+      ctx.scale(scale, scale);
+      for (const side of [0, 1]) {
+        for (let row = 0; row < 44; row++) {
+          const v = row / 43;
+          for (let col = 0; col < w * 0.41; col += 7) {
+            const u = col / (w * 0.41);
+            const bend = Math.sin(6 * u - 1.35 * v + side * 0.72);
+            const y =
+              h *
+              (0.5 +
+                0.25 * u +
+                (v - 0.5) * (0.33 + 0.13 * Math.cos(8 * u)) +
+                0.125 * bend +
+                0.045 * Math.sin(11 * u + v * 3 + side));
+            ctx.fillStyle = `rgba(255,105,32,${(0.26 + 0.55 * Math.sin(v * Math.PI)) * (1 - u) ** 1.55})`;
+            ctx.beginPath();
+            ctx.arc(
+              side ? w - col : col,
+              y,
+              (0.85 + Math.sin(v * Math.PI) * 0.68) * (1 - u * 0.6),
+              0,
+              Math.PI * 2,
+            );
+            ctx.fill();
+          }
+        }
+      }
+    };
+    const observer = new ResizeObserver(draw);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return <canvas className="waves" aria-hidden="true" ref={canvas} />;
 }
 
 export default function Landing() {
@@ -153,6 +174,13 @@ export default function Landing() {
   const [error, setError] = useState('');
   const [index, setIndex] = useState(0);
   const [menu, setMenu] = useState(false);
+  useEffect(() => {
+    const close = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenu(false);
+    };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, []);
   const modal = useRef<HTMLDialogElement>(null);
   const sample = examples[index]!;
   function analyze(e: FormEvent) {
@@ -234,7 +262,13 @@ export default function Landing() {
               <Sparkles size={15} fill="currentColor" /> AI-powered review analysis
             </div>
             <h1>
-              See beyond the <span>stars.</span>
+              See beyond the{' '}
+              <span>
+                stars.
+                <svg viewBox="0 0 200 16" preserveAspectRatio="none" aria-hidden="true">
+                  <path d="M2 14 Q72 -6 195 7 Q201 9 189 10 Q89 5 2 16Z" fill="currentColor" />
+                </svg>
+              </span>
             </h1>
             <p>
               Turn Amazon and Flipkart reviews into a clear Truth Score,
@@ -243,6 +277,7 @@ export default function Landing() {
             <form onSubmit={analyze}>
               <Link2 className="chain" size={23} />
               <input
+                aria-invalid={!!error}
                 aria-label="Product URL"
                 placeholder={
                   compact ? 'Paste a product link' : 'Paste an Amazon or Flipkart product link'
@@ -285,9 +320,12 @@ export default function Landing() {
         <section className="preview" aria-label="Sample analyses">
           <div className="section-head">
             <h2>
-              <ChartNoAxesCombined size={22} /> Sample analysis
+              <ChartNoAxesCombined size={23} /> Sample analysis
             </h2>
             <div className="controls">
+              <span>
+                {index + 1} / {examples.length}
+              </span>
               <button
                 aria-label="Previous sample"
                 onClick={() => setIndex((index + examples.length - 1) % examples.length)}
@@ -371,6 +409,9 @@ export default function Landing() {
             }}
           >
             <div className="detail">
+              <button className="print" aria-label="Print report" onClick={() => window.print()}>
+                <Printer size={19} />
+              </button>
               <button
                 className="close"
                 aria-label="Close report"

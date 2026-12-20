@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api-client';
 import { AppShell } from '@/components/layout/AppShell';
@@ -13,26 +13,73 @@ interface ResolvedInfo {
   canonicalUrl: string;
 }
 
+const SAMPLE_PRESETS = [
+  {
+    key: 'amazon-demo',
+    marketplace: 'amazon',
+    productExternalId: 'B09XS7JWHH',
+    url: 'https://www.amazon.in/dp/B09XS7JWHH',
+    label: 'Amazon Sample (Headphones)',
+    reviewLimit: 22,
+  },
+  {
+    key: 'flipkart-demo',
+    marketplace: 'flipkart',
+    productExternalId: 'MOBGTAGPTB3VS24W',
+    url: 'https://www.flipkart.com/sample-phone/p/itm6ac6485515ae4?pid=MOBGTAGPTB3VS24W',
+    label: 'Flipkart Sample (5G Phone)',
+    reviewLimit: 20,
+  },
+] as const;
+
 export default function AnalyzePage() {
   const router = useRouter();
-  const [url, setUrl] = useState('https://www.amazon.in/dp/B09XS7JWHH');
+  const [url, setUrl] = useState('');
   const [mode, setMode] = useState<'sample' | 'standard'>('sample');
-  const [reviewLimit, setReviewLimit] = useState(22);
+  const [reviewLimit, setReviewLimit] = useState(20);
   const [resolved, setResolved] = useState<ResolvedInfo | null>(null);
   const [resolveError, setResolveError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [live, setLive] = useState<boolean | null>(null);
+  const [browserMessage, setBrowserMessage] = useState<string | null>(null);
+  const modeSelectedByUser = useRef(false);
   useEffect(() => {
-    apiFetch<{ stagehandConfigured: boolean }>('/health')
-      .then((r) => setLive(r.stagehandConfigured))
-      .catch(() => setLive(false));
+    let active = true;
+    apiFetch<{ liveAvailable: boolean; message: string }>('/health/browser')
+      .then((result) => {
+        if (!active) return;
+        setLive(result.liveAvailable);
+        setBrowserMessage(result.message);
+        if (!modeSelectedByUser.current) setMode(result.liveAvailable ? 'standard' : 'sample');
+      })
+      .catch(() => {
+        if (!active) return;
+        setLive(false);
+        setBrowserMessage('Live Chromium could not be checked. Choose a labeled sample or retry later.');
+        if (!modeSelectedByUser.current) setMode('sample');
+      });
+    return () => {
+      active = false;
+    };
   }, []);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      const paramUrl = new URLSearchParams(window.location.search).get('url');
+      const params = new URLSearchParams(window.location.search);
+      const sampleKey = params.get('sample');
+      const samplePreset = SAMPLE_PRESETS.find((sample) => sample.key === sampleKey);
+      if (samplePreset) {
+        modeSelectedByUser.current = true;
+        setUrl(samplePreset.url);
+        setMode('sample');
+        setReviewLimit(samplePreset.reviewLimit);
+        return;
+      }
+
+      const paramUrl = params.get('url');
       if (paramUrl) {
+        modeSelectedByUser.current = true;
         setUrl(paramUrl);
         setMode('standard');
         setReviewLimit(20);
@@ -67,9 +114,26 @@ export default function AnalyzePage() {
     };
   }, [url]);
 
+  const isSupportedSample =
+    resolved !== null &&
+    SAMPLE_PRESETS.some(
+      (sample) =>
+        sample.marketplace === resolved.marketplace &&
+        resolved.countryCode === 'IN' &&
+        sample.productExternalId === resolved.externalProductId,
+    );
+
   async function handleStart(e: React.FormEvent) {
     e.preventDefault();
     setSubmitError(null);
+    if (mode === 'sample' && !isSupportedSample) {
+      setSubmitError('Choose a labeled sample preset before starting Sample Mode.');
+      return;
+    }
+    if (mode === 'standard' && live !== true) {
+      setSubmitError(browserMessage ?? 'Live Chromium is unavailable. Choose a labeled sample.');
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await apiFetch<{ jobId: string }>('/analyze', {
@@ -127,16 +191,15 @@ export default function AnalyzePage() {
                   id="analysis-mode"
                   value={mode}
                   onChange={(e) => {
+                    modeSelectedByUser.current = true;
                     const m = e.target.value as 'sample' | 'standard';
                     setMode(m);
                     if (m === 'standard' && reviewLimit > 20) setReviewLimit(20);
                   }}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
                 >
-                  <option value="sample">Sample Mode (Labeled Fixtures — No Live Browser)</option>
-                  <option value="standard">
-                    Live Browser Collection (Stagehand — Quota Protected)
-                  </option>
+                  <option value="sample">Sample Mode (Labeled Demo Reviews)</option>
+                  <option value="standard">Live Mode (Local Chromium, quota protected)</option>
                 </select>
               </div>
 
@@ -164,9 +227,10 @@ export default function AnalyzePage() {
                 type="button"
                 className="text-sky-600 hover:underline"
                 onClick={() => {
+                  modeSelectedByUser.current = true;
                   setMode('sample');
-                  setReviewLimit(22);
-                  setUrl('https://www.amazon.in/dp/B09XS7JWHH');
+                  setReviewLimit(SAMPLE_PRESETS[0].reviewLimit);
+                  setUrl(SAMPLE_PRESETS[0].url);
                 }}
               >
                 Amazon Sample (Headphones)
@@ -176,27 +240,27 @@ export default function AnalyzePage() {
                 type="button"
                 className="text-sky-600 hover:underline"
                 onClick={() => {
+                  modeSelectedByUser.current = true;
                   setMode('sample');
-                  setReviewLimit(22);
-                  setUrl(
-                    'https://www.flipkart.com/sample-phone/p/itm6ac6485515ae4?pid=MOBGTAGPTB3VS24W',
-                  );
+                  setReviewLimit(SAMPLE_PRESETS[1].reviewLimit);
+                  setUrl(SAMPLE_PRESETS[1].url);
                 }}
               >
                 Flipkart Sample (5G Phone)
               </button>
             </div>
 
-            {mode === 'standard' && live === false && (
+            {mode === 'standard' && live !== true && (
               <p role="status" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
-                Live collection is not configured on this server. Choose a sample above to explore a
-                report using demonstration reviews instead.
+                {browserMessage ??
+                  'Live local Chromium collection is unavailable. Choose a labeled sample to explore demonstration reviews.'}
               </p>
             )}
             {mode === 'sample' && (
               <p className="text-sm text-slate-500">
-                Sample mode uses synthetic reviews for headphones or a phone, not live reviews from
-                the link.
+                {isSupportedSample
+                  ? 'Sample Mode uses clearly labeled synthetic demo reviews for this sample product. It does not collect reviews from the marketplace.'
+                  : 'Choose one of the labeled sample presets. Sample Mode will not attach unrelated synthetic reviews to another product URL.'}
               </p>
             )}
             {submitError && (
@@ -208,9 +272,14 @@ export default function AnalyzePage() {
             <Button
               type="submit"
               className="w-full"
-              disabled={submitting || !resolved || (mode === 'standard' && !live)}
+              disabled={
+                submitting ||
+                !resolved ||
+                (mode === 'standard' && live !== true) ||
+                (mode === 'sample' && !isSupportedSample)
+              }
             >
-              {submitting ? 'Starting Pipeline...' : 'Start ProductTruth Analysis'}
+              {submitting ? 'Starting Pipeline...' : 'Generate Product Intelligence'}
             </Button>
           </form>
         </Card>

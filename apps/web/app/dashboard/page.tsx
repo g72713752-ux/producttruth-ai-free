@@ -16,6 +16,17 @@ interface DashboardData {
       confidence_score: number;
       eligibility: string;
     } | null;
+    latestAnalysis: {
+      reviewCount: number;
+      positiveReviewCount: number;
+      negativeReviewCount: number;
+      painPoints: Array<{
+        title: string;
+        summary: string;
+        citationCount: number;
+        reviewId: string | null;
+      }>;
+    } | null;
   }>;
   jobs: Array<{
     id: string;
@@ -42,6 +53,7 @@ export default function DashboardPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [query, setQuery] = useState('');
+  const [sort, setSort] = useState('recent');
   const [savedOnly, setSavedOnly] = useState(false);
   const [reload, setReload] = useState(0);
   const results =
@@ -50,7 +62,11 @@ export default function DashboardPage() {
         (!savedOnly || product.isSaved) &&
         product.name.toLowerCase().includes(query.trim().toLowerCase()),
     ) ?? [];
+  if (sort === 'score')
+    results.sort((a, b) => (b.latestScore?.truth_score ?? -1) - (a.latestScore?.truth_score ?? -1));
+  if (sort === 'name') results.sort((a, b) => a.name.localeCompare(b.name));
   useEffect(() => {
+    let active = true;
     setError(null);
     Promise.all([
       apiFetch<{ items: DashboardData['products'] }>('/products'),
@@ -58,10 +74,48 @@ export default function DashboardPage() {
       apiFetch<DashboardData['quota']>('/data-lab/quota'),
     ])
       .then(([p, j, q]) => {
-        setData({ products: p.items, jobs: j.items, quota: q });
+        if (active) setData({ products: p.items, jobs: j.items, quota: q });
       })
-      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load dashboard'));
+      .catch(
+        (err) =>
+          active && setError(err instanceof Error ? err.message : 'Failed to load dashboard'),
+      );
+    return () => {
+      active = false;
+    };
   }, [reload]);
+  useEffect(() => {
+    if (
+      error ||
+      !data?.jobs.some((j) => !['FAILED', 'COMPLETED', 'CANCELLED', 'PARTIAL'].includes(j.status))
+    )
+      return;
+    const timer = setTimeout(() => setReload((n) => n + 1), 5000);
+    return () => clearTimeout(timer);
+  }, [data, error]);
+
+  const reviewCount =
+    data?.products.reduce((sum, product) => sum + (product.latestAnalysis?.reviewCount ?? 0), 0) ??
+    0;
+  const positiveReviewCount =
+    data?.products.reduce(
+      (sum, product) => sum + (product.latestAnalysis?.positiveReviewCount ?? 0),
+      0,
+    ) ?? 0;
+  const positiveSentimentPercent = reviewCount
+    ? Math.round((positiveReviewCount / reviewCount) * 100)
+    : null;
+  const majorPainPoints =
+    data?.products
+      .flatMap((product) =>
+        (product.latestAnalysis?.painPoints ?? []).map((painPoint) => ({
+          ...painPoint,
+          productId: product.id,
+          productName: product.name,
+        })),
+      )
+      .sort((a, b) => b.citationCount - a.citationCount)
+      .slice(0, 4) ?? [];
 
   return (
     <AppShell>
@@ -96,10 +150,25 @@ export default function DashboardPage() {
           </div>
         ) : (
           <>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-6">
               <Card>
                 <div className="text-xs text-slate-500">Analyzed Products</div>
                 <div className="mt-1 text-3xl font-bold">{data.products.length}</div>
+              </Card>
+              <Card>
+                <div className="text-xs text-slate-500">Reviews Analyzed</div>
+                <div className="mt-1 text-3xl font-bold">{reviewCount}</div>
+              </Card>
+              <Card>
+                <div className="text-xs text-slate-500">Positive Sentiment</div>
+                <div className="mt-1 text-3xl font-bold">
+                  {positiveSentimentPercent === null ? '—' : `${positiveSentimentPercent}%`}
+                </div>
+                <div className="text-xs text-slate-500">
+                  {positiveSentimentPercent === null
+                    ? 'No classified reviews'
+                    : `${positiveReviewCount} of ${reviewCount} latest-analysis reviews`}
+                </div>
               </Card>
               <Card>
                 <div className="text-xs text-slate-500">Saved Products</div>
@@ -131,7 +200,7 @@ export default function DashboardPage() {
               </Card>
             </div>
 
-            <div className="grid gap-6 lg:grid-cols-2">
+            <div className="grid gap-6 lg:grid-cols-3">
               <Card className="space-y-4">
                 <h2 className="text-lg font-semibold">Recent Analyses &amp; Truth Scores</h2>
                 {data.products.length > 0 && (
@@ -144,6 +213,16 @@ export default function DashboardPage() {
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
                     />
+                    <select
+                      aria-label="Sort reports"
+                      className="rounded-lg border border-slate-300 px-2 py-2 text-sm dark:border-slate-700"
+                      value={sort}
+                      onChange={(e) => setSort(e.target.value)}
+                    >
+                      <option value="recent">Recent</option>
+                      <option value="score">Highest score</option>
+                      <option value="name">Name A–Z</option>
+                    </select>
                     <label className="flex items-center gap-2 text-sm">
                       <input
                         type="checkbox"
@@ -239,6 +318,43 @@ export default function DashboardPage() {
                         >
                           {j.status}
                         </Badge>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Card>
+
+              <Card className="space-y-4">
+                <h2 className="text-lg font-semibold">Major Customer Pain Points</h2>
+                {!majorPainPoints.length ? (
+                  <p className="text-sm text-slate-500">
+                    No recurring pain points have been identified in analyzed reviews yet.
+                  </p>
+                ) : (
+                  <ul className="space-y-3">
+                    {majorPainPoints.map((painPoint, index) => (
+                      <li
+                        key={`${painPoint.productId}-${index}`}
+                        className="rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-800"
+                      >
+                        <Link
+                          href={`/products/${painPoint.productId}`}
+                          className="font-medium hover:underline"
+                        >
+                          {painPoint.title}
+                        </Link>
+                        <p className="mt-1 text-xs text-slate-500">{painPoint.productName}</p>
+                        <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                          {painPoint.citationCount} cited reviews
+                        </p>
+                        {painPoint.reviewId && (
+                          <Link
+                            href={`/products/${painPoint.productId}/reviews?reviewId=${encodeURIComponent(painPoint.reviewId)}`}
+                            className="mt-2 inline-block text-xs text-sky-700 hover:underline dark:text-sky-300"
+                          >
+                            Inspect evidence
+                          </Link>
+                        )}
                       </li>
                     ))}
                   </ul>

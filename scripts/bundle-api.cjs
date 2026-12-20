@@ -13,6 +13,14 @@ build({
     {
       name: 'nest-typescript',
       setup(builder) {
+        builder.onResolve({ filter: /^playwright-core$/ }, ({ path: id }) => ({
+          path: require.resolve(id, { paths: [path.resolve('apps/worker')] }),
+          external: true,
+        }));
+        builder.onResolve({ filter: /^mem0ai\/oss$/ }, ({ path: id }) => ({
+          path: require.resolve(id, { paths: [path.resolve('apps/worker')] }),
+          external: true,
+        }));
         builder.onResolve({ filter: /^@producttruth\/[a-z-]+(?:\/[a-z-]+)?$/ }, ({ path: id }) => {
           const [, packageName, subpath] = id.match(/^@producttruth\/([a-z-]+)(?:\/([a-z-]+))?$/);
           const sourceRoot =

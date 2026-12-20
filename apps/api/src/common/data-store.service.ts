@@ -92,6 +92,16 @@ function createInitialState(config: AppConfig): LocalDatabaseState {
       },
       {
         providerType: 'scraping',
+        providerName: 'hermes-browser',
+        enabled: config.SCRAPING_PROVIDER === 'browser' && config.BROWSER_ENABLED,
+        configJson: {
+          browserProvider: config.BROWSER_PROVIDER,
+          headless: config.BROWSER_HEADLESS,
+          maxConcurrency: config.BROWSER_MAX_CONCURRENCY,
+        },
+      },
+      {
+        providerType: 'scraping',
         providerName: 'stagehand',
         enabled: config.SCRAPING_PROVIDER === 'stagehand',
         configJson: {

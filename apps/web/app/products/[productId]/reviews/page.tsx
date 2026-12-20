@@ -35,16 +35,26 @@ interface EnrichedReview {
 export default function ProductReviewsPage() {
   const params = useParams<{ productId: string }>()!;
   const [search, setSearch] = useState('');
+  const [reviewId, setReviewId] = useState('');
   const [sentiment, setSentiment] = useState('');
   const [rating, setRating] = useState('');
   const [sort, setSort] = useState('date_desc');
   const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<EnrichedReview[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
 
   useEffect(() => {
+    const citedReviewId = new URLSearchParams(window.location.search).get('reviewId');
+    if (citedReviewId) setReviewId(citedReviewId);
+  }, []);
+
+  useEffect(() => {
     const qs = new URLSearchParams();
+    if (reviewId) qs.set('reviewId', reviewId);
     if (search) qs.set('search', search);
     if (sentiment) qs.set('sentiment', sentiment);
     if (rating) qs.set('rating', rating);
@@ -52,13 +62,34 @@ export default function ProductReviewsPage() {
     qs.set('sort', sort);
     qs.set('page', String(page));
 
-    apiFetch<{ items: EnrichedReview[]; totalPages: number }>(
-      `/products/${params.productId}/reviews?${qs.toString()}`,
-    ).then((res) => {
-      setItems(res.items);
-      setTotalPages(res.totalPages);
-    });
-  }, [params.productId, search, sentiment, rating, sort, verifiedOnly, page]);
+    const controller = new AbortController();
+    setLoading(true);
+    setError(false);
+    setItems([]);
+    const timer = setTimeout(
+      () =>
+        apiFetch<{ items: EnrichedReview[]; totalPages: number }>(
+          `/products/${params.productId}/reviews?${qs.toString()}`,
+          { signal: controller.signal },
+        )
+          .then((res) => {
+            if (controller.signal.aborted) return;
+            setItems(res.items);
+            setTotalPages(Math.max(1, res.totalPages));
+          })
+          .catch(() => {
+            if (!controller.signal.aborted) setError(true);
+          })
+          .finally(() => {
+            if (!controller.signal.aborted) setLoading(false);
+          }),
+      search ? 250 : 0,
+    );
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [params.productId, reviewId, search, sentiment, rating, sort, verifiedOnly, page, retry]);
 
   return (
     <AppShell>
@@ -80,6 +111,7 @@ export default function ProductReviewsPage() {
 
         <Card className="grid gap-3 md:grid-cols-5">
           <Input
+            aria-label="Review search"
             value={search}
             onChange={(e) => {
               setPage(1);
@@ -88,6 +120,7 @@ export default function ProductReviewsPage() {
             placeholder="Search review text..."
           />
           <select
+            aria-label="Review sentiment"
             value={sentiment}
             onChange={(e) => {
               setPage(1);
@@ -102,6 +135,7 @@ export default function ProductReviewsPage() {
             <option value="NEUTRAL">Neutral</option>
           </select>
           <select
+            aria-label="Review rating"
             value={rating}
             onChange={(e) => {
               setPage(1);
@@ -117,8 +151,12 @@ export default function ProductReviewsPage() {
             ))}
           </select>
           <select
+            aria-label="Review sort"
             value={sort}
-            onChange={(e) => setSort(e.target.value)}
+            onChange={(e) => {
+              setPage(1);
+              setSort(e.target.value);
+            }}
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
           >
             <option value="date_desc">Newest First</option>
@@ -130,13 +168,44 @@ export default function ProductReviewsPage() {
             <input
               type="checkbox"
               checked={verifiedOnly}
-              onChange={(e) => setVerifiedOnly(e.target.checked)}
+              onChange={(e) => {
+                setPage(1);
+                setVerifiedOnly(e.target.checked);
+              }}
             />
             Verified purchase flag
           </label>
         </Card>
 
         <div className="space-y-3">
+          {loading ? (
+            <p role="status">Loading reviews…</p>
+          ) : error ? (
+            <Card role="alert">
+              Reviews could not be loaded.{' '}
+              <button className="underline" onClick={() => setRetry((r) => r + 1)}>
+                Retry
+              </button>
+            </Card>
+          ) : !items.length ? (
+            <p role="status">No reviews match these filters.</p>
+          ) : null}
+          {(reviewId || search || verifiedOnly || rating || sentiment || sort !== 'date_desc') && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                setPage(1);
+                setReviewId('');
+                setSearch('');
+                setVerifiedOnly(false);
+                setRating('');
+                setSentiment('');
+                setSort('date_desc');
+              }}
+            >
+              Reset filters
+            </Button>
+          )}
           {items.map((item) => (
             <Card key={item.source.id} className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">

@@ -26,7 +26,7 @@ const NAV_ITEMS = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/analyze', label: 'Analyze', icon: SearchCheck },
   { href: '/compare', label: 'Compare', icon: Scale },
-  { href: '/assistant', label: 'Assistant', icon: Bot },
+  { href: '/assistant', label: 'Agent', icon: Bot },
   { href: '/data-lab', label: 'Data Lab', icon: Database },
   { href: '/settings', label: 'Settings', icon: Settings },
 ];
@@ -90,7 +90,7 @@ export function AppShell({
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
+    <div className="workspace min-h-screen bg-slate-50 dark:bg-slate-950">
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6">
           <div className="flex items-center gap-6">
@@ -105,6 +105,7 @@ export function AppShell({
                 return (
                   <Link
                     key={item.href}
+                    aria-current={pathname === item.href ? 'page' : undefined}
                     href={item.href}
                     className={cn(
                       'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors',
@@ -177,6 +178,7 @@ export function AppShell({
               className="xl:hidden"
               onClick={() => setMobileOpen((o) => !o)}
               aria-label="Toggle menu"
+              aria-expanded={mobileOpen}
             >
               {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
             </Button>
@@ -189,6 +191,7 @@ export function AppShell({
               {NAV_ITEMS.map((item) => (
                 <Link
                   key={item.href}
+                  aria-current={pathname === item.href ? 'page' : undefined}
                   href={item.href}
                   onClick={() => setMobileOpen(false)}
                   className="rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"

@@ -6,9 +6,9 @@
 
 Monorepo managed with `pnpm` workspaces (`pnpm@10.34.7`):
 
-- `apps/web` — Next.js + React + Tailwind CSS customer, Data Lab, and admin web application
+- `apps/web` — Next.js + React + Tailwind CSS customer, Data Lab, admin, and product-agnostic Agent chat with streamed tool activity and verified review citations
 - `apps/api` — NestJS REST API + OpenAPI/Swagger + RBAC
-- `apps/worker` — BullMQ asynchronous background worker with Stagehand V4 browser scraping, ingestion, normalization, deduplication, AI analysis, and scoring
+- `apps/worker` — BullMQ asynchronous background worker with local Chromium scraping, ingestion, normalization, deduplication, AI analysis, and scoring
 - `packages/shared-contracts` — Canonical enums, job state machine, and DTO contracts
 - `packages/database-types` — Generated Supabase PostgreSQL TypeScript types
 - `packages/validation` — Shared Zod schemas for external boundaries
@@ -51,7 +51,7 @@ Monorepo managed with `pnpm` workspaces (`pnpm@10.34.7`):
 
 - **Local Redis**: `docker compose up -d`
 - **Local Supabase**: `pnpm supabase:start` / `pnpm db:reset` / `pnpm db:types`
-- **Live Scraping**: Configure `SCRAPING_PROVIDER=stagehand`, `STAGEHAND_ENABLED=true`, and `STAGEHAND_BROWSER_PROVIDER=local` (or `browserbase` with `BROWSERBASE_API_KEY` + `BROWSERBASE_PROJECT_ID`)
+- **Live Scraping**: Configure `SCRAPING_PROVIDER=browser`, `BROWSER_ENABLED=true`, and `BROWSER_PROVIDER=local`. Install Chromium with `pnpm exec playwright install chromium` if Chrome/Chromium is not already available.
 - **Live AI**: Configure `AI_PROVIDER=tokenrouter` / `openai` (with `OPENAI_API_KEY` and `OPENAI_BASE_URL`) or `AI_PROVIDER=gemini` (with `GEMINI_API_KEY`)
 
 See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) for current milestone progress and verification status.

@@ -53,8 +53,8 @@ interface QuotaInfo {
   globalSpendTodayUsd: number;
   killSwitchEnabled: boolean;
   scrapingProvider: string;
-  browserProvider: 'local' | 'browserbase';
-  stagehandEnabled: boolean;
+  browserProvider: string;
+  browserEnabled: boolean;
 }
 
 export function DataLabWorkspace({ activeTab }: { activeTab: DataLabTab }) {
@@ -74,6 +74,10 @@ export function DataLabWorkspace({ activeTab }: { activeTab: DataLabTab }) {
   const [history, setHistory] = useState<{
     jobs: Array<{ id: string; mode: string; status: string; progress: number; created_at: string }>;
   }>({ jobs: [] });
+  const [error, setError] = useState('');
+  const [running, setRunning] = useState(false);
+  const [jobId, setJobId] = useState('');
+  const [exporting, setExporting] = useState(false);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -81,58 +85,89 @@ export function DataLabWorkspace({ activeTab }: { activeTab: DataLabTab }) {
       apiFetch<QuotaInfo>('/data-lab/quota'),
       apiFetch<{ items: DatasetSummary[] }>('/data-lab/datasets'),
       apiFetch<{ jobs: typeof history.jobs }>('/data-lab/history'),
-    ]).then(([q, d, h]) => {
-      setQuota(q);
-      setDatasets(d.items);
-      if (d.items[0]) setSelectedDatasetId(d.items[0].id);
-      setHistory(h);
-    });
+    ])
+      .then(([q, d, h]) => {
+        setQuota(q);
+        setDatasets(d.items);
+        const preferred = new URLSearchParams(location.search).get('dataset');
+        setSelectedDatasetId(
+          d.items.find((item) => item.id === preferred)?.id ?? d.items[0]?.id ?? '',
+        );
+        setHistory(h);
+      })
+      .catch(() => setError('Could not load the Data Lab. Please refresh.'));
   }, []);
 
   useEffect(() => {
-    if (!selectedDatasetId) return;
+    if (!selectedDatasetId || !['datasets', 'explorer', 'exports'].includes(activeTab)) return;
+    const controller = new AbortController();
+    setDatasetPreview(null);
+    setExportMessage(null);
+    setSearchFilter('');
+    setError('');
     apiFetch<{ records: Record<string, unknown>[]; csvPreview: string }>(
       `/data-lab/datasets/${selectedDatasetId}`,
-    ).then(setDatasetPreview);
-  }, [selectedDatasetId]);
+      { signal: controller.signal },
+    )
+      .then(setDatasetPreview)
+      .catch(() => {
+        if (!controller.signal.aborted) setError('Could not retrieve dataset. Please refresh.');
+      });
+    return () => controller.abort();
+  }, [selectedDatasetId, activeTab]);
 
   async function handleRunScrape(e: React.FormEvent) {
     e.preventDefault();
     setScrapeStatus(null);
+    setRunning(true);
+    setJobId('');
     try {
       const res = await apiFetch<{ jobId: string; status: string }>('/data-lab/scrape', {
         method: 'POST',
         body: JSON.stringify({ url: scrapeUrl, mode: scrapeMode, reviewLimit: scrapeLimit }),
       });
-      setScrapeStatus(`Job ${res.jobId} queued (${res.status}).`);
+      setJobId(res.jobId);
+      setScrapeStatus(`Job queued (${res.status}).`);
     } catch (err) {
       setScrapeStatus(err instanceof Error ? err.message : 'Scrape blocked');
+    } finally {
+      setRunning(false);
     }
   }
 
   async function handleExport(format: 'json' | 'csv') {
     if (!selectedDatasetId) return;
-    const res = await apiFetch<{ exportId: string; filename: string; downloadPath: string }>(
-      '/data-lab/export',
-      {
-        method: 'POST',
-        body: JSON.stringify({ datasetId: selectedDatasetId, format }),
-      },
-    );
-    const token = getStoredToken();
-    const apiOrigin = getApiBaseUrl().replace(/\/api\/v1$/, '');
-    const dl = await fetch(`${apiOrigin}${res.downloadPath}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    const text = await dl.text();
-    const blob = new Blob([text], { type: format === 'csv' ? 'text/csv' : 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = res.filename;
-    a.click();
-    URL.revokeObjectURL(url);
-    setExportMessage(`Exported ${res.filename}`);
+    setExporting(true);
+    setError('');
+    setExportMessage(null);
+    try {
+      const res = await apiFetch<{ exportId: string; filename: string; downloadPath: string }>(
+        '/data-lab/export',
+        {
+          method: 'POST',
+          body: JSON.stringify({ datasetId: selectedDatasetId, format }),
+        },
+      );
+      const token = getStoredToken();
+      const apiOrigin = getApiBaseUrl().replace(/\/api\/v1$/, '');
+      const dl = await fetch(`${apiOrigin}${res.downloadPath}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!dl.ok) throw new Error('Download failed. Try exporting again.');
+      const text = await dl.text();
+      const blob = new Blob([text], { type: format === 'csv' ? 'text/csv' : 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = res.filename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      setExportMessage(`Exported ${res.filename}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Export failed.');
+    } finally {
+      setExporting(false);
+    }
   }
 
   const filteredRecords = (datasetPreview?.records ?? []).filter((r) =>
@@ -145,14 +180,26 @@ export function DataLabWorkspace({ activeTab }: { activeTab: DataLabTab }) {
         <div>
           <h1 className="text-2xl font-bold">ProductTruth Data Lab</h1>
           <p className="text-sm text-slate-500">
-            Explore explicitly labeled sample datasets or run quota-controlled Stagehand browser
+            Explore explicitly labeled sample datasets or run quota-controlled local Chromium
             collection with full export provenance.
           </p>
         </div>
 
+        {error && (
+          <p role="alert" className="text-red-600">
+            {error}
+          </p>
+        )}
         <nav className="flex flex-wrap gap-1.5 border-b border-slate-200 pb-3 dark:border-slate-800">
           {DATA_LAB_TABS.map((t) => (
-            <Link key={t.id} href={t.href}>
+            <Link
+              key={t.id}
+              href={
+                selectedDatasetId && ['explorer', 'exports', 'datasets'].includes(t.id)
+                  ? `${t.href}?dataset=${selectedDatasetId}`
+                  : t.href
+              }
+            >
               <Button size="sm" variant={activeTab === t.id ? 'primary' : 'ghost'}>
                 {t.label}
               </Button>
@@ -178,9 +225,9 @@ export function DataLabWorkspace({ activeTab }: { activeTab: DataLabTab }) {
               </div>
             </Card>
             <Card>
-              <div className="text-xs text-slate-500">Browser Engine: Stagehand V4</div>
+              <div className="text-xs text-slate-500">Browser Engine: Hermes Chromium</div>
               <div className="mt-1 font-semibold">
-                {quota.stagehandEnabled ? `Enabled (${quota.browserProvider})` : 'Disabled'}
+                {quota.browserEnabled ? `Enabled (${quota.browserProvider})` : 'Disabled'}
               </div>
               <div className="text-xs text-slate-500">Provider: {quota.scrapingProvider}</div>
             </Card>
@@ -217,9 +264,12 @@ export function DataLabWorkspace({ activeTab }: { activeTab: DataLabTab }) {
                   </div>
                   <div className="flex items-center justify-between pt-2 text-xs">
                     <span>{d.review_count} records</span>
-                    <Button size="sm" variant="outline" onClick={() => setSelectedDatasetId(d.id)}>
+                    <Link
+                      className="font-semibold text-blue-600 underline"
+                      href={`/data-lab/explorer?dataset=${d.id}`}
+                    >
                       Inspect Records
-                    </Button>
+                    </Link>
                   </div>
                 </div>
               ))}
@@ -230,7 +280,7 @@ export function DataLabWorkspace({ activeTab }: { activeTab: DataLabTab }) {
         {(activeTab === 'scraper' || activeTab === 'playground' || activeTab === 'overview') && (
           <Card className="space-y-4">
             <h2 className="text-lg font-semibold">Collection &amp; Truth Engine Playground</h2>
-            <form onSubmit={handleRunScrape} className="grid gap-3 md:grid-cols-4">
+            <form id="lab-run" onSubmit={handleRunScrape} className="grid gap-3 md:grid-cols-4">
               <Input
                 value={scrapeUrl}
                 onChange={(e) => setScrapeUrl(e.target.value)}
@@ -243,14 +293,18 @@ export function DataLabWorkspace({ activeTab }: { activeTab: DataLabTab }) {
                 className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
               >
                 <option value="sample">Sample Mode</option>
-                <option value="standard">Live Stagehand Collection</option>
+                <option value="standard">Live Chromium Collection</option>
               </select>
-              <Button type="submit">Run Pipeline</Button>
+              <Button type="submit" disabled={running}>
+                {running ? 'Starting…' : 'Run Pipeline'}
+              </Button>
             </form>
             <div className="flex items-center gap-3 text-xs">
               <label htmlFor="dl-limit">Limit:</label>
               <input
                 id="dl-limit"
+                form="lab-run"
+                required
                 type="number"
                 min={10}
                 max={100}
@@ -258,6 +312,11 @@ export function DataLabWorkspace({ activeTab }: { activeTab: DataLabTab }) {
                 onChange={(e) => setScrapeLimit(Number(e.target.value))}
                 className="w-20 rounded border border-slate-300 px-2 py-1 dark:border-slate-700 dark:bg-slate-950"
               />
+              {jobId && (
+                <Link href={`/analysis/${jobId}`} className="underline">
+                  Track job
+                </Link>
+              )}
               {scrapeStatus && <span className="font-medium text-sky-600">{scrapeStatus}</span>}
             </div>
           </Card>
@@ -267,27 +326,57 @@ export function DataLabWorkspace({ activeTab }: { activeTab: DataLabTab }) {
           <Card className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-lg font-semibold">Dataset Explorer &amp; Export</h2>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Button size="sm" variant="outline" onClick={() => setPreviewFormat('json')}>
                   JSON Preview
                 </Button>
                 <Button size="sm" variant="outline" onClick={() => setPreviewFormat('csv')}>
                   CSV Preview
                 </Button>
-                <Button size="sm" onClick={() => void handleExport('json')}>
+                <Button
+                  disabled={exporting || !datasetPreview}
+                  size="sm"
+                  onClick={() => void handleExport('json')}
+                >
                   Export JSON
                 </Button>
-                <Button size="sm" variant="secondary" onClick={() => void handleExport('csv')}>
+                <Button
+                  disabled={exporting || !datasetPreview}
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void handleExport('csv')}
+                >
                   Export CSV
                 </Button>
               </div>
             </div>
+            <select
+              aria-label="Select dataset"
+              disabled={exporting}
+              className="w-full rounded-lg border border-slate-300 bg-white p-3 text-sm dark:bg-slate-900"
+              value={selectedDatasetId}
+              onChange={(e) => setSelectedDatasetId(e.target.value)}
+            >
+              {datasets.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
             {exportMessage && <p className="text-xs text-emerald-600">{exportMessage}</p>}
-            <Input
-              value={searchFilter}
-              onChange={(e) => setSearchFilter(e.target.value)}
-              placeholder="Filter records by keyword..."
-            />
+            {previewFormat === 'json' && (
+              <Input
+                aria-label="Filter records"
+                value={searchFilter}
+                onChange={(e) => setSearchFilter(e.target.value)}
+                placeholder="Filter records by keyword..."
+              />
+            )}
+            <p className="text-sm text-slate-500" role="status">
+              {datasetPreview
+                ? `Preview: ${Math.min(10, previewFormat === 'json' ? filteredRecords.length : datasetPreview.records.length)} records. Exports include all ${datasetPreview.records.length} records.`
+                : 'Loading dataset…'}
+            </p>
             <pre className="max-h-96 overflow-auto rounded-lg bg-slate-950 p-4 text-xs text-slate-100">
               {previewFormat === 'json'
                 ? JSON.stringify(filteredRecords.slice(0, 10), null, 2)
@@ -324,11 +413,11 @@ export function DataLabWorkspace({ activeTab }: { activeTab: DataLabTab }) {
 
         {activeTab === 'settings' && (
           <Card className="space-y-4">
-            <h2 className="text-lg font-semibold">Stagehand Browser Runtime Configuration</h2>
+            <h2 className="text-lg font-semibold">Local Chromium Runtime Configuration</h2>
             <p className="text-xs text-slate-500">
-              Live collection runs through server-managed Stagehand V4 browser sessions with SSRF
-              protection, outbound domain allowlisting, and strict review evidence validation. No
-              browser credentials are stored or exposed in client state.
+              Live collection runs through the server-managed Hermes browser pipeline using local
+              Chromium, with SSRF protection, outbound domain allowlisting, and strict review
+              evidence validation.
             </p>
             {quota && (
               <div className="grid gap-3 rounded-lg bg-slate-50 p-4 text-xs dark:bg-slate-900 sm:grid-cols-3">
@@ -341,9 +430,9 @@ export function DataLabWorkspace({ activeTab }: { activeTab: DataLabTab }) {
                   <div className="font-semibold uppercase">{quota.browserProvider}</div>
                 </div>
                 <div>
-                  <div className="text-slate-500">Stagehand Status</div>
+                  <div className="text-slate-500">Local Browser Status</div>
                   <div className="font-semibold">
-                    {quota.stagehandEnabled ? 'Enabled' : 'Disabled'}
+                    {quota.browserEnabled ? 'Enabled' : 'Disabled'}
                   </div>
                 </div>
               </div>

@@ -7,12 +7,17 @@ import {
   NotFoundException,
   Param,
   Post,
+  ServiceUnavailableException,
   Sse,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { interval, map, Observable, takeWhile } from 'rxjs';
-import { MarketplaceResolutionError, MarketplaceResolver } from '@producttruth/scraping-contracts';
+import {
+  isSupportedSampleProduct,
+  MarketplaceResolutionError,
+  MarketplaceResolver,
+} from '@producttruth/scraping-contracts';
 import { AnalyzeProductRequestSchema, type AnalyzeProductRequest } from '@producttruth/validation';
 import type { JobStatus } from '@producttruth/shared-contracts';
 import { AuthGuard, CurrentUser } from '../auth/auth.guards';
@@ -54,6 +59,21 @@ export class JobsController {
       throw error;
     }
 
+    if (
+      body.mode === 'sample' &&
+      !isSupportedSampleProduct({
+        marketplace: resolved.marketplace,
+        countryCode: resolved.countryCode,
+        productExternalId: resolved.externalProductId,
+      })
+    ) {
+      throw new BadRequestException({
+        errorCode: 'SAMPLE_PRODUCT_NOT_SUPPORTED',
+        message:
+          'Sample mode only supports labeled demo products. Choose a sample preset or switch to Live Mode for this URL.',
+      });
+    }
+
     const idempotencyKey =
       body.idempotencyKey ??
       sha256Hex(
@@ -83,6 +103,16 @@ export class JobsController {
       mode: body.mode,
       requestedReviewLimit: body.reviewLimit,
     });
+
+    if (body.mode === 'standard') {
+      const browser = await this.pipelineRunner.getLiveBrowserAvailability();
+      if (!browser.liveAvailable) {
+        throw new ServiceUnavailableException({
+          errorCode: 'LIVE_BROWSER_UNAVAILABLE',
+          message: browser.message,
+        });
+      }
+    }
 
     const now = new Date().toISOString();
     const { jobId, productId, listingId } = this.store.mutateLocalState((state) => {

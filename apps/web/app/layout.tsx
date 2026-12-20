@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import '@fontsource-variable/inter/wght.css';
 import { AuthProvider } from '@/lib/auth-context';
 import '../styles/globals.css';
 

@@ -634,6 +634,7 @@ export async function executeAnalysisPipeline(
     const referenceDateIso = new Date().toISOString();
     const trends = intelligence.analyzeTrends(intelligenceInputs, sentiments, referenceDateIso, 90);
     const insights = intelligence.buildEvidenceInsights({
+      reviews: intelligenceInputs,
       aspectSummaries,
       reviewAspects,
       suspiciousReport: suspicious,
