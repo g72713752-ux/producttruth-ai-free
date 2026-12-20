@@ -66,10 +66,7 @@ function sha256Hex(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
-function buildConfiguredFallbackProvider(
-  config: AppConfig,
-  metrics?: ObservabilityMetricsRegistry,
-): AIProvider | null {
+function buildConfiguredFallbackProvider(config: AppConfig): AIProvider | null {
   if (config.AI_FALLBACK_PROVIDER === 'none') {
     return null;
   }
@@ -85,9 +82,6 @@ function buildConfiguredFallbackProvider(
       baseUrl: config.AI_FALLBACK_BASE_URL || config.OPENAI_BASE_URL,
       model: config.AI_FALLBACK_MODEL || config.AI_MODEL,
       timeoutMs: config.AI_REQUEST_TIMEOUT_MS,
-      maxRetries: config.AI_MAX_RETRIES,
-      retryBaseDelayMs: config.AI_RETRY_BASE_DELAY_MS,
-      onTelemetry: (ev) => metrics?.recordAITelemetryEvent(ev),
     });
   }
   if (config.AI_FALLBACK_PROVIDER === 'gemini') {
@@ -127,9 +121,6 @@ export function resolvePipelineAIProvider(
       baseUrl: config.OPENAI_BASE_URL,
       model: config.AI_MODEL,
       timeoutMs: config.AI_REQUEST_TIMEOUT_MS,
-      maxRetries: config.AI_MAX_RETRIES,
-      retryBaseDelayMs: config.AI_RETRY_BASE_DELAY_MS,
-      onTelemetry: (ev) => metrics?.recordAITelemetryEvent(ev),
     });
   } else {
     primary = new GeminiAIProvider({
@@ -139,7 +130,7 @@ export function resolvePipelineAIProvider(
     });
   }
 
-  const fallback = buildConfiguredFallbackProvider(config, metrics);
+  const fallback = buildConfiguredFallbackProvider(config);
   if (!fallback) {
     return primary;
   }
@@ -647,8 +638,6 @@ export async function executeAnalysisPipeline(
       reviewAspects,
       suspiciousReport: suspicious,
       trendReport: trends,
-      reviews: intelligenceInputs,
-      sentiments,
     });
 
     const analysisIdByReview = new Map<string, string>();

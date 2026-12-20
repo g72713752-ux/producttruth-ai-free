@@ -119,6 +119,9 @@ export class AuthService {
     fullName?: string;
     role?: 'user' | 'admin';
   }): { user: AuthUserContext; accessToken: string } {
+    if (this.store.isSupabaseMode) {
+      throw new Error('Refusing localSignUp when PERSISTENCE_MODE=supabase.');
+    }
     const normalizedEmail = params.email.trim().toLowerCase();
     const existing = this.store
       .readLocalState()
@@ -171,6 +174,9 @@ export class AuthService {
     user: AuthUserContext;
     accessToken: string;
   } {
+    if (this.store.isSupabaseMode) {
+      throw new Error('Refusing localLogin when PERSISTENCE_MODE=supabase.');
+    }
     const normalizedEmail = params.email.trim().toLowerCase();
     const cred = this.store
       .readLocalState()

@@ -1,4 +1,6 @@
 import type {
+  AgentTurnRequest,
+  AgentTurnResponse,
   AIProvider,
   AIProviderHealth,
   StructuredAIRequest,
@@ -308,6 +310,94 @@ export class MockAIProvider implements AIProvider {
       },
       estimatedCostUsd: 0,
       validationStatus: 'VALID',
+    };
+  }
+
+  async generateAgentTurn(request: AgentTurnRequest): Promise<AgentTurnResponse> {
+    const start = Date.now();
+    const userMessage = request.messages.filter((message) => message.role === 'user').at(-1);
+    const payload = extractUntrustedPayload(userMessage?.content ?? '') as Record<string, unknown>;
+    const question = typeof payload.question === 'string' ? payload.question : '';
+    const toolNames = new Set(request.tools.map((tool) => tool.function.name));
+    const usedTools = new Set(
+      request.messages
+        .filter((message) => message.role === 'tool' && message.name)
+        .map((message) => message.name!),
+    );
+    let toolCalls: AgentTurnResponse['toolCalls'] = [];
+
+    if (toolNames.has('memory') && !usedTools.has('memory') && /\bremember\b/i.test(question)) {
+      const preference = question
+        .replace(/^.*?\bremember\s+/i, '')
+        .replace(/^i\s+/i, '')
+        .replace(/[.!?]+$/, '')
+        .trim();
+      toolCalls = [
+        {
+          id: 'mock-memory-write',
+          type: 'function',
+          function: {
+            name: 'memory',
+            arguments: JSON.stringify({
+              target: 'user',
+              action: 'add',
+              content: `Prefers ${preference.replace(/^prefer\s+/i, '')}`,
+            }),
+          },
+        },
+      ];
+    } else if (
+      toolNames.has('session_search') &&
+      !usedTools.has('session_search') &&
+      /\bsearch\b/i.test(question)
+    ) {
+      toolCalls = [
+        {
+          id: 'mock-session-search',
+          type: 'function',
+          function: {
+            name: 'session_search',
+            arguments: JSON.stringify({
+              query: question.match(/USB-C/i)?.[0] ?? question,
+              limit: 6,
+            }),
+          },
+        },
+      ];
+    }
+
+    const evidenceReviews = Array.isArray(payload.evidenceReviews)
+      ? (payload.evidenceReviews as Array<{ reviewId: string; snippet: string }>)
+      : [];
+    const content = toolCalls.length
+      ? null
+      : JSON.stringify({
+          answer:
+            evidenceReviews.length > 0
+              ? `Based on ${evidenceReviews.length} retrieved stored reviews, customers report: ${evidenceReviews
+                  .slice(0, 3)
+                  .map((review) => review.snippet)
+                  .join(' | ')}`
+              : 'There is insufficient stored review evidence to answer this question reliably.',
+          insufficientEvidence: evidenceReviews.length === 0,
+          citedReviewIds: [],
+          keyTakeaways: evidenceReviews.slice(0, 3).map((review) => review.snippet),
+        });
+
+    return {
+      providerId: this.providerId,
+      model: this.model,
+      content,
+      toolCalls,
+      durationMs: Math.max(1, Date.now() - start),
+      tokenUsage: {
+        inputTokens: Math.ceil(JSON.stringify(request.messages).length / 4),
+        outputTokens: Math.ceil((content ?? JSON.stringify(toolCalls)).length / 4),
+        totalTokens:
+          Math.ceil(JSON.stringify(request.messages).length / 4) +
+          Math.ceil((content ?? JSON.stringify(toolCalls)).length / 4),
+      },
+      estimatedCostUsd: 0,
     };
   }
 

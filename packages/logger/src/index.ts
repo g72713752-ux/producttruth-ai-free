@@ -82,3 +82,5 @@ export function createLogger(options: {
 
   return wrapPino(instance);
 }
+
+export * from './metrics.js';

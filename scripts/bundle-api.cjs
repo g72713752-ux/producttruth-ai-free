@@ -1,6 +1,7 @@
 const ts = require('typescript');
 const { build } = require('esbuild');
 const fs = require('node:fs');
+const path = require('node:path');
 build({
   entryPoints: ['scripts/embedded-api.ts'],
   outfile: '.local-data/api.cjs',
@@ -12,9 +13,18 @@ build({
     {
       name: 'nest-typescript',
       setup(builder) {
-        builder.onResolve({ filter: /^@producttruth\/[a-z-]+$/ }, ({ path }) => ({
-          path: require('node:path').resolve('packages', path.split('/')[1], 'src/index.ts'),
-        }));
+        builder.onResolve({ filter: /^@producttruth\/[a-z-]+(?:\/[a-z-]+)?$/ }, ({ path: id }) => {
+          const [, packageName, subpath] = id.match(/^@producttruth\/([a-z-]+)(?:\/([a-z-]+))?$/);
+          const sourceRoot =
+            packageName === 'worker'
+              ? path.resolve('apps/worker/src')
+              : path.resolve('packages', packageName, 'src');
+          return {
+            path: subpath
+              ? path.resolve(sourceRoot, subpath, 'index.ts')
+              : path.resolve(sourceRoot, packageName === 'worker' ? 'main.ts' : 'index.ts'),
+          };
+        });
         builder.onLoad({ filter: /\.ts$/ }, ({ path }) => ({
           contents: ts.transpileModule(fs.readFileSync(path, 'utf8'), {
             compilerOptions: {

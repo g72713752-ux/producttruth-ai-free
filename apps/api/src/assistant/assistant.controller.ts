@@ -6,9 +6,12 @@ import {
   NotFoundException,
   Param,
   Post,
+  Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { z } from 'zod';
 import {
   AssistantAnswerSchema,
@@ -17,10 +20,13 @@ import {
   wrapUntrustedReviewPayload,
 } from '@producttruth/ai-contracts';
 import type { Json } from '@producttruth/database-types';
+import { MemoryToolInputSchema } from '@producttruth/hermes-memory';
+import { AgentRuntimeService } from '../agent-runtime/agent-runtime.service';
 import { AuthGuard, CurrentUser } from '../auth/auth.guards';
 import { DataStoreService } from '../common/data-store.service';
 import type { AuthUserContext } from '../common/data-store.types';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
+import type { AgentStreamEvent } from '../agent-runtime/agent.types';
 import { PipelineRunnerService } from '../jobs/pipeline-runner.service';
 
 export const CreateConversationSchema = z.object({
@@ -32,6 +38,12 @@ export const AskAssistantSchema = z.object({
   conversationId: z.string().uuid().optional(),
   productIds: z.array(z.string().uuid()).min(1).max(4).optional(),
   question: z.string().trim().min(3).max(1000),
+  idempotencyKey: z.string().trim().min(1).max(200).optional(),
+});
+
+export const SearchAssistantSessionsSchema = z.object({
+  q: z.string().trim().default(''),
+  limit: z.coerce.number().int().min(1).max(20).optional(),
 });
 
 @ApiTags('assistant')
@@ -42,7 +54,56 @@ export class AssistantController {
   constructor(
     private readonly store: DataStoreService,
     private readonly pipelineRunner: PipelineRunnerService,
+    private readonly agentRuntime: AgentRuntimeService,
   ) {}
+
+  @Get('memory')
+  @ApiOperation({ summary: "Get the authenticated user's assistant memory overview" })
+  getMemory(@CurrentUser() user: AuthUserContext) {
+    return this.agentRuntime.getMemoryOverview(user.userId);
+  }
+
+  @Post('memory')
+  @ApiOperation({ summary: 'Mutate the authenticated user’s assistant memory' })
+  mutateMemory(
+    @CurrentUser() user: AuthUserContext,
+    @Body(new ZodValidationPipe(MemoryToolInputSchema)) body: z.infer<typeof MemoryToolInputSchema>,
+  ) {
+    return this.agentRuntime.mutateMemory({ userId: user.userId, args: body });
+  }
+
+  @Get('memory/pending')
+  @ApiOperation({ summary: "List the authenticated user's pending memory approvals" })
+  async listPendingMemory(@CurrentUser() user: AuthUserContext) {
+    return { items: await this.agentRuntime.listPendingApprovals(user.userId) };
+  }
+
+  @Post('memory/pending/:id/approve')
+  @ApiOperation({ summary: 'Approve a pending memory write' })
+  approvePendingMemory(@CurrentUser() user: AuthUserContext, @Param('id') id: string) {
+    return this.agentRuntime.approvePendingWrite(user.userId, id);
+  }
+
+  @Post('memory/pending/:id/reject')
+  @ApiOperation({ summary: 'Reject a pending memory write' })
+  rejectPendingMemory(@CurrentUser() user: AuthUserContext, @Param('id') id: string) {
+    return this.agentRuntime.rejectPendingWrite(user.userId, id);
+  }
+
+  @Get('sessions/search')
+  @ApiOperation({ summary: "Search the authenticated user's past assistant conversations" })
+  async searchSessions(
+    @CurrentUser() user: AuthUserContext,
+    @Query(new ZodValidationPipe(SearchAssistantSessionsSchema))
+    query: z.infer<typeof SearchAssistantSessionsSchema>,
+  ) {
+    const matches = await this.agentRuntime.searchUserConversations({
+      userId: user.userId,
+      query: query.q,
+      limit: query.limit,
+    });
+    return { items: matches, total: matches.length };
+  }
 
   @Post('conversations')
   @ApiOperation({ summary: 'Start a new evidence-grounded shopping assistant conversation' })
@@ -103,6 +164,7 @@ export class AssistantController {
   async ask(
     @CurrentUser() user: AuthUserContext,
     @Body(new ZodValidationPipe(AskAssistantSchema)) body: z.infer<typeof AskAssistantSchema>,
+    onEvent?: (event: AgentStreamEvent) => void,
   ) {
     const state = this.store.readLocalState();
     let conv = body.conversationId
@@ -169,6 +231,22 @@ export class AssistantController {
     const truthScores = state.truthScores.filter((t) => productIds.includes(t.product_id));
 
     const aiProvider = this.pipelineRunner.resolveAIProvider();
+    if (this.store.config.AGENT_ENABLED) {
+      return this.agentRuntime.runAgentTurn({
+        userId: user.userId,
+        userRole: user.role,
+        conversation: conv,
+        productIds,
+        question: body.question,
+        aiProvider,
+        candidateReviews,
+        aspectStats,
+        truthScores,
+        idempotencyKey: body.idempotencyKey,
+        onEvent,
+      });
+    }
+
     const aiRes = await aiProvider.generateStructured({
       taskType: 'ASSISTANT_RESPONSE',
       promptVersion: PROMPT_VERSIONS.ASSISTANT,
@@ -259,5 +337,26 @@ export class AssistantController {
       keyTakeaways: aiRes.data.keyTakeaways,
       verifiedCitations,
     };
+  }
+
+  @Post('ask/stream')
+  @ApiOperation({ summary: 'Stream an assistant response and agent lifecycle events' })
+  async streamAsk(
+    @CurrentUser() user: AuthUserContext,
+    @Body(new ZodValidationPipe(AskAssistantSchema)) body: z.infer<typeof AskAssistantSchema>,
+    @Res() response: Response,
+  ): Promise<void> {
+    response.status(200);
+    response.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    response.setHeader('Cache-Control', 'no-cache, no-transform');
+    response.setHeader('Connection', 'keep-alive');
+
+    try {
+      await this.ask(user, body, (event) => {
+        response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+      });
+    } finally {
+      response.end();
+    }
   }
 }

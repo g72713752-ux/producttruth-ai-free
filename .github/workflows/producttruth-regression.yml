@@ -27,6 +27,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends chromium
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+        env:
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/producttruth
+        env:
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/producttruth
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck

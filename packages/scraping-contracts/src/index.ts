@@ -8,6 +8,8 @@ export interface ScrapingInput {
   maxReviews: number;
   idempotencyKey: string;
   metadata?: Record<string, string>;
+  headlessOverride?: boolean;
+  captureScreenshots?: boolean;
 }
 
 export type ScrapingRunState =

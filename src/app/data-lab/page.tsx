@@ -1,1 +1,1 @@
-export { default } from "@/app/data-lab/page";
+export { default } from '@/app/data-lab/page';

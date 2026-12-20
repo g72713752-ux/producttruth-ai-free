@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { Injectable } from '@nestjs/common';
+import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import {
   GeminiAIProvider,
@@ -25,6 +25,7 @@ import {
   type JobStatus,
   type Marketplace,
 } from '@producttruth/shared-contracts';
+import { pingWorkerRedis, validateRedisUrl } from '@producttruth/worker';
 import type { StagehandModuleContext } from '@producttruth/worker/stagehand';
 import { loadStagehandPackage } from './stagehand-loader';
 import { sha256Hex } from '../common/crypto';
@@ -41,7 +42,7 @@ function resolveFixturesDir(): string {
 }
 
 @Injectable()
-export class PipelineRunnerService {
+export class PipelineRunnerService implements OnModuleDestroy {
   private readonly logger = createLogger({ service: 'api-pipeline-runner' });
   private bullQueue: Queue | null = null;
   private stagehandModule: StagehandModuleContext | null = null;
@@ -52,10 +53,22 @@ export class PipelineRunnerService {
     private readonly budgetQuota: BudgetQuotaService,
   ) {
     if (this.store.config.QUEUE_MODE === 'bullmq') {
+      validateRedisUrl(this.store.config.REDIS_URL);
       this.bullQueue = new Queue(QUEUE_NAMES.PRODUCT_SCRAPE, {
-        connection: { url: this.store.config.REDIS_URL },
+        connection: {
+          url: this.store.config.REDIS_URL,
+          maxRetriesPerRequest: 1,
+          retryStrategy: () => null,
+        },
+      });
+      this.bullQueue.on('error', (error: Error) => {
+        this.logger.warn('BullMQ queue connection error', { errorMessage: error.message });
       });
     }
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.bullQueue?.close();
   }
 
   configureStagehandFixtureOrigin(origin?: string): void {
@@ -95,6 +108,7 @@ export class PipelineRunnerService {
 
   async enqueueAnalysisJob(jobId: string): Promise<void> {
     if (this.bullQueue) {
+      await pingWorkerRedis(this.store.config.REDIS_URL, 1000);
       await this.bullQueue.add(
         'execute-analysis',
         { analysisJobId: jobId },

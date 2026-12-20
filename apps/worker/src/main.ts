@@ -5,6 +5,17 @@ import { QUEUE_NAMES } from '@producttruth/shared-contracts';
 import { createBullMQWorkerRuntime, type WorkerRuntime } from './queues/worker-runtime.js';
 import { createStagehandModule, type StagehandModuleContext } from './stagehand/index.js';
 
+export {
+  AnalysisJobPayloadSchema,
+  createWorkerQueueHandler,
+  DirectScrapePayloadSchema,
+} from './pipeline/queue-handler.js';
+export {
+  createBullMQWorkerRuntime,
+  pingWorkerRedis,
+  validateRedisUrl,
+} from './queues/worker-runtime.js';
+
 export function startWorkerHealthServer(
   port: number,
   startedAt: string,

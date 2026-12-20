@@ -485,11 +485,7 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
         const toolRegistry = this.buildTurnToolRegistry(params.userId);
         const toolDefs = cfg.AGENT_ENABLED ? toolRegistry.getToolDefinitions() : [];
 
-        const baseSystemPrompt = buildAssistantSystemPrompt({
-          memoryToolsEnabled: toolRegistry.has('memory'),
-          sessionSearchEnabled: toolRegistry.has('session_search'),
-          browserToolsEnabled: toolRegistry.has('browser_exec'),
-        });
+        const baseSystemPrompt = buildAssistantSystemPrompt();
         const systemInstruction = memoryTurn.systemMemoryContext
           ? `${baseSystemPrompt}\n\n${memoryTurn.systemMemoryContext}`
           : baseSystemPrompt;
