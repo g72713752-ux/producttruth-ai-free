@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api-client';
 import { AppShell } from '@/components/layout/AppShell';
-import { Badge, Button, Card, Skeleton } from '@/components/ui/primitives';
+import { Badge, Button, Card, Input, Skeleton } from '@/components/ui/primitives';
 
 interface DashboardData {
   products: Array<{
@@ -41,7 +41,17 @@ export default function DashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [query, setQuery] = useState('');
+  const [savedOnly, setSavedOnly] = useState(false);
+  const [reload, setReload] = useState(0);
+  const results =
+    data?.products.filter(
+      (product) =>
+        (!savedOnly || product.isSaved) &&
+        product.name.toLowerCase().includes(query.trim().toLowerCase()),
+    ) ?? [];
   useEffect(() => {
+    setError(null);
     Promise.all([
       apiFetch<{ items: DashboardData['products'] }>('/products'),
       apiFetch<{ items: DashboardData['jobs'] }>('/jobs'),
@@ -51,7 +61,7 @@ export default function DashboardPage() {
         setData({ products: p.items, jobs: j.items, quota: q });
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load dashboard'));
-  }, []);
+  }, [reload]);
 
   return (
     <AppShell>
@@ -68,9 +78,16 @@ export default function DashboardPage() {
           </Link>
         </div>
 
-        {error && <Card className="border-red-300 bg-red-50 text-sm text-red-700">{error}</Card>}
+        {error && (
+          <Card className="border-red-300 bg-red-50 text-sm text-red-700">
+            {error}{' '}
+            <button className="underline" onClick={() => setReload((prev) => prev + 1)}>
+              Retry
+            </button>
+          </Card>
+        )}
 
-        {!data ? (
+        {error ? null : !data ? (
           <div className="grid gap-4 md:grid-cols-4">
             <Skeleton className="h-28" />
             <Skeleton className="h-28" />
@@ -117,14 +134,47 @@ export default function DashboardPage() {
             <div className="grid gap-6 lg:grid-cols-2">
               <Card className="space-y-4">
                 <h2 className="text-lg font-semibold">Recent Analyses &amp; Truth Scores</h2>
-                {data.products.length === 0 ? (
+                {data.products.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Input
+                      type="search"
+                      className="min-w-32 flex-1"
+                      aria-label="Search reports"
+                      placeholder="Search reports"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                    />
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={savedOnly}
+                        onChange={(e) => setSavedOnly(e.target.checked)}
+                      />{' '}
+                      Saved only
+                    </label>
+                  </div>
+                )}
+                {data.products.length > 0 && !results.length ? (
+                  <p className="text-sm text-slate-500">
+                    No matching reports.{' '}
+                    <button
+                      className="text-blue-600"
+                      onClick={() => {
+                        setQuery('');
+                        setSavedOnly(false);
+                      }}
+                    >
+                      Clear filters
+                    </button>
+                  </p>
+                ) : data.products.length === 0 ? (
                   <p className="text-sm text-slate-500">
                     No analyzed products yet. Run a sample or live analysis to generate your first
                     report.
                   </p>
                 ) : (
                   <ul className="space-y-3">
-                    {data.products.map((p) => (
+                    {results.map((p) => (
                       <li
                         key={p.id}
                         className="flex items-center justify-between rounded-lg border border-slate-200 p-3 dark:border-slate-800"

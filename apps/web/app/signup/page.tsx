@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { BarChart3 } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { Button, Card, Input } from '@/components/ui/primitives';
 
@@ -21,8 +21,10 @@ export default function SignupPage() {
     setError(null);
     setSubmitting(true);
     try {
-      await signup(email, password, fullName || undefined);
-      router.push('/dashboard');
+      await signup(email.trim(), password, fullName || undefined);
+      const product = sessionStorage.getItem('pt_pending_url');
+      sessionStorage.removeItem('pt_pending_url');
+      router.replace(product ? `/analyze?url=${encodeURIComponent(product)}` : '/dashboard');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to create account');
     } finally {
@@ -31,10 +33,13 @@ export default function SignupPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 dark:bg-slate-950">
+    <div className="auth-screen flex min-h-screen items-center justify-center bg-slate-50 px-4 dark:bg-slate-950">
       <Card className="w-full max-w-md space-y-6">
         <div className="space-y-1 text-center">
-          <BarChart3 className="mx-auto h-8 w-8 text-sky-600" />
+          <Link href="/" className="brand">
+            <ShieldCheck aria-hidden="true" />
+            ProductTruth AI
+          </Link>
           <h1 className="text-2xl font-bold">Create your account</h1>
           <p className="text-xs text-slate-500">Start analyzing product evidence reliably</p>
         </div>
@@ -57,6 +62,7 @@ export default function SignupPage() {
             <Input
               id="signup-email"
               type="email"
+              autoComplete="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -70,6 +76,8 @@ export default function SignupPage() {
             <Input
               id="signup-password"
               type="password"
+              maxLength={128}
+              autoComplete="new-password"
               required
               minLength={8}
               value={password}
@@ -78,7 +86,10 @@ export default function SignupPage() {
             />
           </div>
           {error && (
-            <div className="rounded-lg bg-red-50 p-3 text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300">
+            <div
+              role="alert"
+              className="rounded-lg bg-red-50 p-3 text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300"
+            >
               {error}
             </div>
           )}

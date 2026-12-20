@@ -10,6 +10,8 @@ export default tseslint.config(
       '**/coverage/**',
       '**/playwright-report/**',
       '**/test-results/**',
+      '**/.local-data/**',
+      '**/local_cache/**',
       '**/*.config.mjs',
       '**/*.config.ts',
       'scripts/**',

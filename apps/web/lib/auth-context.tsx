@@ -1,7 +1,7 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiFetch, getStoredToken, setStoredToken } from './api-client';
+import { ApiClientError, apiFetch, getStoredToken, setStoredToken } from './api-client';
 
 export interface SessionUser {
   userId: string;
@@ -42,8 +42,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await apiFetch<{ user: SessionUser }>('/auth/me', { token: stored });
       setUser(res.user);
       setToken(stored);
-    } catch {
-      setStoredToken(null);
+    } catch (error) {
+      if (error instanceof ApiClientError && error.statusCode === 401) setStoredToken(null);
       setUser(null);
       setToken(null);
     } finally {

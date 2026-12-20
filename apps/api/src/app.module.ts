@@ -5,6 +5,7 @@ import { AuthController } from './auth/auth.controller';
 import { AdminGuard, AuthGuard } from './auth/auth.guards';
 import { AuthService } from './auth/auth.service';
 import { DataStoreService } from './common/data-store.service';
+import { AgentRuntimeService } from './agent-runtime/agent-runtime.service';
 import { RateLimitMiddleware } from './common/rate-limit.middleware';
 import { ComparisonController } from './comparison/comparison.controller';
 import { DataLabController } from './data-lab/data-lab.controller';
@@ -31,6 +32,7 @@ import { UsersController } from './users/users.controller';
   ],
   providers: [
     DataStoreService,
+    AgentRuntimeService,
     AuthService,
     AuthGuard,
     AdminGuard,

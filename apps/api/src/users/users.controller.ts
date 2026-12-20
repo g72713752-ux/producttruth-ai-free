@@ -59,11 +59,13 @@ export class UsersController {
   @ApiOperation({ summary: 'Delete authenticated user account and private data' })
   async deleteMe(@CurrentUser() user: AuthUserContext) {
     if (this.store.supabaseAdmin) {
-      await this.store.supabaseAdmin.auth.admin.deleteUser(user.userId);
+      const { error } = await this.store.supabaseAdmin.auth.admin.deleteUser(user.userId);
+      if (error) throw error;
       return { deleted: true };
     }
 
     this.store.mutateLocalState((state) => {
+      state.localCredentials = state.localCredentials?.filter((c) => c.userId !== user.userId);
       state.profiles = state.profiles.filter((p) => p.id !== user.userId);
       state.userRoles = state.userRoles.filter((r) => r.user_id !== user.userId);
       state.savedProducts = state.savedProducts.filter((s) => s.user_id !== user.userId);

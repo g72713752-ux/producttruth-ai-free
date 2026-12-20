@@ -16,6 +16,8 @@
     "@producttruth/ai-contracts": "workspace:*",
     "@producttruth/config": "workspace:*",
     "@producttruth/database-types": "workspace:*",
+    "@producttruth/hermes-browser": "workspace:*",
+    "@producttruth/hermes-memory": "workspace:*",
     "@producttruth/logger": "workspace:*",
     "@producttruth/scoring-engine": "workspace:*",
     "@producttruth/scraping-contracts": "workspace:*",
@@ -23,7 +25,7 @@
     "@producttruth/validation": "workspace:*",
     "@producttruth/worker": "workspace:*",
     "@sentry/node": "11.23.0",
-    "@supabase/supabase-js": "2.120.0",
+    "@supabase/supabase-js": "2.120.1",
     "bullmq": "6.7.13",
     "class-transformer": "0.5.1",
     "class-validator": "0.15.1",
@@ -38,6 +40,7 @@
     "@nestjs/testing": "12.6.3",
     "@types/express": "5.0.6",
     "@types/supertest": "7.2.1",
-    "supertest": "7.3.2"
+    "supertest": "7.3.2",
+    "typescript": "5.9.3"
   }
 }

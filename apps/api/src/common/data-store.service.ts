@@ -5,6 +5,8 @@ import { Injectable } from '@nestjs/common';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { hasLiveSupabaseConfig, loadConfig, type AppConfig } from '@producttruth/config';
 import type { Database } from '@producttruth/database-types';
+import { createLocalDomainRepositories, type DomainRepositories } from './repositories';
+import { SupabasePersistenceRepository } from './supabase-persistence.repository';
 import type { LocalDatabaseState } from './data-store.types';
 
 function createInitialState(config: AppConfig): LocalDatabaseState {
@@ -122,6 +124,8 @@ function createInitialState(config: AppConfig): LocalDatabaseState {
 export class DataStoreService {
   readonly config: AppConfig;
   readonly supabaseAdmin: SupabaseClient<Database> | null;
+  readonly supabaseRepo: SupabasePersistenceRepository | null;
+  readonly repositories: DomainRepositories;
   private memoryState: LocalDatabaseState;
   private readonly stateFilePath: string | null;
 
@@ -129,7 +133,21 @@ export class DataStoreService {
     this.config = loadConfig();
     this.memoryState = createInitialState(this.config);
 
-    if (this.config.PERSISTENCE_MODE === 'supabase' && hasLiveSupabaseConfig(this.config)) {
+    if (this.config.PERSISTENCE_MODE === 'supabase' && !hasLiveSupabaseConfig(this.config)) {
+      throw new Error(
+        'PERSISTENCE_MODE=supabase requires SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, and SUPABASE_SECRET_KEY; refusing to silently fall back to local-memory.',
+      );
+    }
+    if (this.config.PERSISTENCE_MODE === 'supabase') {
+      let supabaseUrl: URL;
+      try {
+        supabaseUrl = new URL(this.config.SUPABASE_URL);
+      } catch {
+        throw new Error('Invalid SUPABASE_URL: expected an absolute HTTP(S) URL.');
+      }
+      if (supabaseUrl.protocol !== 'http:' && supabaseUrl.protocol !== 'https:') {
+        throw new Error('Invalid SUPABASE_URL: expected an absolute HTTP(S) URL.');
+      }
       this.supabaseAdmin = createClient<Database>(
         this.config.SUPABASE_URL,
         this.config.SUPABASE_SECRET_KEY,
@@ -154,6 +172,10 @@ export class DataStoreService {
         this.persistLocalState();
       }
     }
+    this.supabaseRepo = this.supabaseAdmin
+      ? new SupabasePersistenceRepository(this.supabaseAdmin, this.config)
+      : null;
+    this.repositories = this.supabaseRepo?.domain ?? createLocalDomainRepositories(this);
   }
 
   get isSupabaseMode(): boolean {
@@ -175,6 +197,7 @@ export class DataStoreService {
   }
 
   readLocalState(): LocalDatabaseState {
+    this.assertLocalMemoryMode();
     if (this.stateFilePath && existsSync(this.stateFilePath)) {
       try {
         const raw = readFileSync(this.stateFilePath, 'utf8');
@@ -187,6 +210,7 @@ export class DataStoreService {
   }
 
   mutateLocalState<T>(mutator: (state: LocalDatabaseState) => T): T {
+    this.assertLocalMemoryMode();
     const state = this.readLocalState();
     const result = mutator(state);
     this.memoryState = state;
@@ -195,6 +219,7 @@ export class DataStoreService {
   }
 
   resetForTests(): void {
+    this.assertLocalMemoryMode();
     this.memoryState = createInitialState(this.config);
     this.persistLocalState();
   }
@@ -206,6 +231,17 @@ export class DataStoreService {
   private persistLocalState(): void {
     if (!this.stateFilePath) return;
     mkdirSync(dirname(this.stateFilePath), { recursive: true });
-    writeFileSync(this.stateFilePath, JSON.stringify(this.memoryState, null, 2), 'utf8');
+    writeFileSync(this.stateFilePath, JSON.stringify(this.memoryState, null, 2), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  }
+
+  private assertLocalMemoryMode(): void {
+    if (this.config.PERSISTENCE_MODE === 'supabase') {
+      throw new Error(
+        'Local-memory state is unavailable in PERSISTENCE_MODE=supabase; refusing silent fallback.',
+      );
+    }
   }
 }

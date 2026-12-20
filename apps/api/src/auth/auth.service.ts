@@ -3,13 +3,6 @@ import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/co
 import { DataStoreService } from '../common/data-store.service';
 import type { AuthUserContext } from '../common/data-store.types';
 
-interface LocalUserCredential {
-  userId: string;
-  email: string;
-  passwordSalt: string;
-  passwordHash: string;
-}
-
 interface LocalTokenPayload {
   sub: string;
   email: string;
@@ -20,13 +13,12 @@ interface LocalTokenPayload {
 @Injectable()
 export class AuthService {
   private readonly localSigningSecret: string;
-  private readonly localCredentials = new Map<string, LocalUserCredential>();
 
   constructor(private readonly store: DataStoreService) {
     this.localSigningSecret =
       store.config.SUPABASE_JWT_SECRET ||
       store.config.CREDENTIALS_ENCRYPTION_KEY ||
-      'producttruth-local-dev-ephemeral-signing-key';
+      randomBytes(32).toString('base64url');
   }
 
   async verifyAccessToken(token: string): Promise<AuthUserContext> {
@@ -127,12 +119,15 @@ export class AuthService {
     fullName?: string;
     role?: 'user' | 'admin';
   }): { user: AuthUserContext; accessToken: string } {
+    if (this.store.isSupabaseMode) {
+      throw new Error('Refusing localSignUp when PERSISTENCE_MODE=supabase.');
+    }
     const normalizedEmail = params.email.trim().toLowerCase();
     const existing = this.store
       .readLocalState()
       .profiles.find((p) => p.email.toLowerCase() === normalizedEmail);
 
-    if (existing || this.localCredentials.has(normalizedEmail)) {
+    if (existing) {
       throw new ConflictException({
         errorCode: 'AUTH_EMAIL_EXISTS',
         message: 'An account with this email already exists.',
@@ -145,14 +140,13 @@ export class AuthService {
     const now = new Date().toISOString();
     const role: 'user' | 'admin' = params.role ?? 'user';
 
-    this.localCredentials.set(normalizedEmail, {
-      userId,
-      email: normalizedEmail,
-      passwordSalt: salt,
-      passwordHash: hash,
-    });
-
     this.store.mutateLocalState((state) => {
+      (state.localCredentials ??= []).push({
+        userId,
+        email: normalizedEmail,
+        passwordSalt: salt,
+        passwordHash: hash,
+      });
       state.profiles.push({
         id: userId,
         email: normalizedEmail,
@@ -180,8 +174,13 @@ export class AuthService {
     user: AuthUserContext;
     accessToken: string;
   } {
+    if (this.store.isSupabaseMode) {
+      throw new Error('Refusing localLogin when PERSISTENCE_MODE=supabase.');
+    }
     const normalizedEmail = params.email.trim().toLowerCase();
-    const cred = this.localCredentials.get(normalizedEmail);
+    const cred = this.store
+      .readLocalState()
+      .localCredentials?.find((c) => c.email === normalizedEmail);
     if (!cred) {
       throw new UnauthorizedException({
         errorCode: 'AUTH_INVALID_CREDENTIALS',

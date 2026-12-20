@@ -21,13 +21,13 @@ jobs:
         with:
           node-version: '22.12.0'
           cache: 'pnpm'
-      - name: Install Chromium for Stagehand localBrowser
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends chromium
       - run: pnpm install --frozen-lockfile
+      - name: Install Playwright Chromium for Stagehand localBrowser
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          CHROMIUM_PATH="$(pnpm exec node -e "process.stdout.write(require('@playwright/test').chromium.executablePath())")"
+          echo "BROWSER_EXECUTABLE_PATH=$CHROMIUM_PATH" >> "$GITHUB_ENV"
+          echo "CHROME_EXECUTABLE_PATH=$CHROMIUM_PATH" >> "$GITHUB_ENV"
       - run: pnpm --filter "./packages/*" build && pnpm --filter @producttruth/worker build
       - name: Run controlled Chromium HTML fixture tests
-        env:
-          CHROME_EXECUTABLE_PATH: /usr/bin/chromium
         run: pnpm exec vitest run apps/worker/src/stagehand/tests/stagehand-browser.int.test.ts apps/worker/src/stagehand/tests/stagehand-failure.int.test.ts

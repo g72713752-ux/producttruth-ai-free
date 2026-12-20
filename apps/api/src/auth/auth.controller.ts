@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { createClient } from '@supabase/supabase-js';
+import { BadRequestException, Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import { DataStoreService } from '../common/data-store.service';
@@ -21,24 +22,85 @@ export class AuthController {
     private readonly store: DataStoreService,
   ) {}
 
+  private provider() {
+    const { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } = this.store.config;
+    return createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+  }
+
+  @Post('recover')
+  async recover(
+    @Body(new ZodValidationPipe(z.object({ email: z.string().email() }))) body: { email: string },
+  ) {
+    if (!this.store.isSupabaseMode)
+      throw new BadRequestException(
+        'Email recovery is unavailable for local accounts. Contact your administrator.',
+      );
+    const origin = this.store.config.API_CORS_ORIGINS.split(',')[0]?.trim();
+    if (!origin || !/^https?:\/\//.test(origin))
+      throw new BadRequestException('Missing recovery redirect origin.');
+    const { error } = await this.provider().auth.resetPasswordForEmail(body.email, {
+      redirectTo: new URL('/forgot-password', origin).href,
+    });
+    if (error)
+      throw new BadRequestException('Could not send recovery email. Please try again later.');
+    return { sent: true };
+  }
+
+  @Post('reset-password')
+  async resetPassword(
+    @Body(
+      new ZodValidationPipe(
+        z.object({
+          access_token: z.string().min(16),
+          refresh_token: z.string().min(1),
+          password: z.string().min(8).max(128),
+        }),
+      ),
+    )
+    body: {
+      access_token: string;
+      refresh_token: string;
+      password: string;
+    },
+  ) {
+    if (!this.store.isSupabaseMode)
+      throw new BadRequestException('Email recovery is not configured.');
+    const provider = this.provider();
+    const session = await provider.auth.setSession({
+      access_token: body.access_token,
+      refresh_token: body.refresh_token,
+    });
+    if (session.error || !session.data.user)
+      throw new BadRequestException('Recovery link expired. Request a new link.');
+    const { error } = await provider.auth.updateUser({ password: body.password });
+    if (error) throw new BadRequestException(error.message);
+    await provider.auth.signOut({ scope: 'local' });
+    return { updated: true };
+  }
+
   @Post('local/signup')
-  @ApiOperation({ summary: 'Register local dev/test user (disabled when Supabase mode is active)' })
-  localSignUp(
+  async localSignUp(
     @Body(new ZodValidationPipe(LocalAuthCredentialsSchema))
     body: z.infer<typeof LocalAuthCredentialsSchema>,
   ) {
     if (this.store.isSupabaseMode) {
-      return {
-        errorCode: 'USE_SUPABASE_AUTH',
-        message: 'Supabase Auth is active; register via Supabase client.',
-      };
+      const { data, error } = await this.provider().auth.signUp({
+        email: body.email,
+        password: body.password,
+        options: { data: { full_name: body.fullName } },
+      });
+      if (error) throw new BadRequestException(error.message);
+      if (!data.session) return { confirmationRequired: true };
+      const accessToken = data.session.access_token;
+      return { accessToken, user: await this.authService.verifyAccessToken(accessToken) };
     }
     return this.authService.localSignUp(body);
   }
 
   @Post('local/login')
-  @ApiOperation({ summary: 'Login local dev/test user (disabled when Supabase mode is active)' })
-  localLogin(
+  async localLogin(
     @Body(new ZodValidationPipe(LocalAuthCredentialsSchema.omit({ fullName: true })))
     body: {
       email: string;
@@ -46,10 +108,13 @@ export class AuthController {
     },
   ) {
     if (this.store.isSupabaseMode) {
-      return {
-        errorCode: 'USE_SUPABASE_AUTH',
-        message: 'Supabase Auth is active; authenticate via Supabase client.',
-      };
+      const { data, error } = await this.provider().auth.signInWithPassword(body);
+      if (error || !data.session)
+        throw new BadRequestException(
+          'Check your email and password and confirm your email before signing in.',
+        );
+      const accessToken = data.session.access_token;
+      return { accessToken, user: await this.authService.verifyAccessToken(accessToken) };
     }
     return this.authService.localLogin(body);
   }

@@ -31,6 +31,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Install Playwright Chromium
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          CHROMIUM_PATH="$(pnpm exec node -e "process.stdout.write(require('@playwright/test').chromium.executablePath())")"
+          echo "BROWSER_EXECUTABLE_PATH=$CHROMIUM_PATH" >> "$GITHUB_ENV"
+          echo "CHROME_EXECUTABLE_PATH=$CHROMIUM_PATH" >> "$GITHUB_ENV"
+
       - name: Format check
         run: pnpm format:check
 
@@ -48,3 +55,5 @@ jobs:
 
       - name: Build all packages and apps
         run: pnpm build
+        env:
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/producttruth

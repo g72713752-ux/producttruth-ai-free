@@ -13,35 +13,57 @@
       "types": "./dist/stagehand/index.d.ts",
       "import": "./dist/stagehand/index.js",
       "require": "./dist/stagehand/index.cjs"
+    },
+    "./pipeline": {
+      "types": "./dist/pipeline/index.d.ts",
+      "import": "./dist/pipeline/index.js",
+      "require": "./dist/pipeline/index.cjs"
+    },
+    "./browser": {
+      "types": "./dist/browser/index.d.ts",
+      "import": "./dist/browser/index.js",
+      "require": "./dist/browser/index.cjs"
     }
   },
   "typesVersions": {
     "*": {
       "stagehand": [
         "./dist/stagehand/index.d.ts"
+      ],
+      "pipeline": [
+        "./dist/pipeline/index.d.ts"
+      ],
+      "browser": [
+        "./dist/browser/index.d.ts"
       ]
     }
   },
   "scripts": {
     "dev": "tsx watch src/main.ts",
-    "build": "tsup src/main.ts src/stagehand/index.ts src/stagehand/diagnostics/run-diagnostics.cli.ts --format esm,cjs --dts --clean",
+    "build": "tsup src/main.ts src/stagehand/index.ts src/stagehand/diagnostics/run-diagnostics.cli.ts src/pipeline/index.ts src/browser/index.ts --format esm,cjs --dts --clean",
     "start": "node dist/main.js",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@browserbasehq/stagehand": "4.5.0",
+    "@langchain/core": "^1.5.6",
+    "@opentelemetry/api": "1.10.0",
     "@producttruth/ai-contracts": "workspace:*",
     "@producttruth/config": "workspace:*",
     "@producttruth/database-types": "workspace:*",
+    "@producttruth/hermes-browser": "workspace:*",
+    "@producttruth/hermes-memory": "workspace:*",
     "@producttruth/logger": "workspace:*",
     "@producttruth/scoring-engine": "workspace:*",
     "@producttruth/scraping-contracts": "workspace:*",
     "@producttruth/shared-contracts": "workspace:*",
     "@producttruth/validation": "workspace:*",
     "@sentry/node": "11.23.0",
-    "@supabase/supabase-js": "2.120.0",
+    "@supabase/supabase-js": "2.120.1",
     "bullmq": "6.7.13",
     "ioredis": "6.1.1",
-    "zod": "4.6.7"
+    "mem0ai": "3.3.1",
+    "playwright-core": "1.65.2",
+    "zod": "4.6.6"
   }
 }

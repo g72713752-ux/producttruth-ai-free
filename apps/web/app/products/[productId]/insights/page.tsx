@@ -8,7 +8,7 @@ import { AppShell } from '@/components/layout/AppShell';
 import { Badge, Button, Card } from '@/components/ui/primitives';
 
 export default function ProductInsightsPage() {
-  const params = useParams<{ productId: string }>();
+  const params = useParams<{ productId: string }>()!;
   const [history, setHistory] = useState<
     Array<{
       id: string;

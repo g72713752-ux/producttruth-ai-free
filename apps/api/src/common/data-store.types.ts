@@ -40,6 +40,12 @@ export interface AuthUserContext {
 }
 
 export interface LocalDatabaseState {
+  localCredentials?: Array<{
+    userId: string;
+    email: string;
+    passwordSalt: string;
+    passwordHash: string;
+  }>;
   profiles: ProfileRow[];
   userRoles: UserRoleRow[];
   products: ProductRow[];

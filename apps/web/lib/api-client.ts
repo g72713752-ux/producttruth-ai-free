@@ -1,4 +1,4 @@
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api/v1';
+const API_BASE = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') || '/api/v1';
 
 export class ApiClientError extends Error {
   constructor(
@@ -56,7 +56,15 @@ export async function apiFetch<T>(
     throw new ApiClientError(res.status, errorCode, message);
   }
 
-  return (await res.json()) as T;
+  const data = await res.json();
+  if (path.startsWith('/auth/local/') && (!data?.accessToken || !data?.user?.userId)) {
+    throw new Error(
+      data?.confirmationRequired
+        ? 'Check your inbox to confirm your email, then sign in.'
+        : data?.message || 'No session received. Please try again.',
+    );
+  }
+  return data as T;
 }
 
 export function getApiBaseUrl(): string {

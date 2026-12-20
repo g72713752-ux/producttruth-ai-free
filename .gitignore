@@ -9,6 +9,7 @@ coverage
 playwright-report
 test-results
 artifacts
+local_cache
 *.tsbuildinfo
 .env
 .env.local
@@ -18,3 +19,5 @@ supabase/.branches
 supabase/.temp
 .DS_Store
 Thumbs.db
+
+/next-env.d.ts

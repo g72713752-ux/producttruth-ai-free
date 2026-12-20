@@ -54,7 +54,7 @@ const STAGE_DESCRIPTIONS: Record<string, string> = {
 };
 
 export default function JobProgressPage() {
-  const params = useParams<{ jobId: string }>();
+  const params = useParams<{ jobId: string }>()!;
   const jobId = params.jobId;
   const [job, setJob] = useState<JobDetail | null>(null);
   const [error, setError] = useState<string | null>(null);

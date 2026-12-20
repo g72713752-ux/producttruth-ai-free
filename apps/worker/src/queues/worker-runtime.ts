@@ -1,4 +1,5 @@
 import { Worker, type Job } from 'bullmq';
+import { Redis } from 'ioredis';
 import type { AppConfig } from '@producttruth/config';
 import type { StructuredLogger } from '@producttruth/logger';
 import { QUEUE_NAMES } from '@producttruth/shared-contracts';
@@ -10,12 +11,47 @@ export interface WorkerRuntime {
 
 export type QueueProcessorHandler = (queueName: string, job: Job) => Promise<unknown>;
 
+export function validateRedisUrl(redisUrl: string): void {
+  let url: URL;
+  try {
+    url = new URL(redisUrl);
+  } catch {
+    throw new Error('Unsupported REDIS_URL protocol; expected redis:// or rediss://.');
+  }
+  if (url.protocol !== 'redis:' && url.protocol !== 'rediss:') {
+    throw new Error('Unsupported REDIS_URL protocol; expected redis:// or rediss://.');
+  }
+}
+
+export async function pingWorkerRedis(redisUrl: string, timeoutMs = 2000): Promise<void> {
+  validateRedisUrl(redisUrl);
+  const client = new Redis(redisUrl, {
+    lazyConnect: true,
+    connectTimeout: timeoutMs,
+    commandTimeout: timeoutMs,
+    maxRetriesPerRequest: 1,
+    retryStrategy: () => null,
+  });
+  const timer = setTimeout(() => client.disconnect(), timeoutMs);
+  try {
+    await client.connect();
+    const response = await client.ping();
+    if (response !== 'PONG') {
+      throw new Error(`Unexpected Redis ping response: ${response}`);
+    }
+  } finally {
+    clearTimeout(timer);
+    client.disconnect();
+  }
+}
+
 export function createBullMQWorkerRuntime(params: {
   config: AppConfig;
   logger: StructuredLogger;
   handler: QueueProcessorHandler;
 }): WorkerRuntime {
   const { config, logger, handler } = params;
+  validateRedisUrl(config.REDIS_URL);
   const connection = { url: config.REDIS_URL };
   const workers: Worker[] = [];
 
