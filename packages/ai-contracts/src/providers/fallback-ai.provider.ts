@@ -1,4 +1,6 @@
 import type {
+  AgentTurnRequest,
+  AgentTurnResponse,
   AIProvider,
   AIProviderHealth,
   AIProviderTelemetrySnapshot,
@@ -49,6 +51,29 @@ export class FallbackAIProvider implements AIProvider {
         errorMessage: primaryErr instanceof Error ? primaryErr.message : String(primaryErr),
       });
       return this.options.fallback.generateStructured(request);
+    }
+  }
+
+  async generateAgentTurn(request: AgentTurnRequest): Promise<AgentTurnResponse> {
+    if (!this.options.primary.generateAgentTurn) {
+      throw new Error(
+        `Primary AI provider "${this.options.primary.providerId}" does not support agent turns.`,
+      );
+    }
+    try {
+      return await this.options.primary.generateAgentTurn(request);
+    } catch (primaryErr) {
+      if (request.signal?.aborted || !this.options.fallback?.generateAgentTurn) {
+        throw primaryErr;
+      }
+      this.fallbackCount++;
+      this.options.onFallback?.({
+        primaryProviderId: this.options.primary.providerId,
+        fallbackProviderId: this.options.fallback.providerId,
+        taskType: 'ASSISTANT_AGENT_TURN',
+        errorMessage: primaryErr instanceof Error ? primaryErr.message : String(primaryErr),
+      });
+      return this.options.fallback.generateAgentTurn(request);
     }
   }
 

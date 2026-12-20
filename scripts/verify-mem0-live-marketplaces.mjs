@@ -4,9 +4,9 @@ import { loadConfig } from '../packages/config/dist/index.js';
 import { getMetricsRegistry } from '../packages/logger/dist/index.js';
 import {
   buildMem0Config,
-  createStagehandModule,
+  createWorkerBrowserModule,
   OfficialMem0SdkClient,
-} from '../apps/worker/dist/stagehand/index.js';
+} from '../apps/worker/dist/browser/index.js';
 
 const ROOT = process.cwd();
 const OUT_DIR = resolve(ROOT, 'artifacts/mem0-integration');
@@ -76,13 +76,13 @@ const LIVE_PRODUCTS = [
 async function main() {
   const appConfig = loadConfig({
     ...process.env,
-    SCRAPING_PROVIDER: 'stagehand',
-    STAGEHAND_ENABLED: 'true',
-    STAGEHAND_BROWSER_PROVIDER: 'local',
-    STAGEHAND_HEADLESS: 'true',
-    STAGEHAND_BROWSER_MAX_CONCURRENCY: '1',
-    STAGEHAND_MAX_PAGES_PER_JOB: '2',
-    STAGEHAND_MAX_REVIEWS_PER_PRODUCT: '5',
+    SCRAPING_PROVIDER: 'browser',
+    BROWSER_ENABLED: 'true',
+    BROWSER_PROVIDER: 'local',
+    BROWSER_HEADLESS: 'true',
+    BROWSER_MAX_CONCURRENCY: '1',
+    BROWSER_MAX_PAGES_PER_JOB: '2',
+    BROWSER_MAX_REVIEWS_PER_PRODUCT: '5',
     MEM0_ENABLED: 'true',
     MEM0_MODE: 'oss',
     MEM0_VECTOR_STORE: 'memory',
@@ -96,7 +96,7 @@ async function main() {
   });
 
   const sdkClient = new OfficialMem0SdkClient(buildMem0Config(appConfig));
-  const module = createStagehandModule(appConfig, { customMem0Client: sdkClient });
+  const module = createWorkerBrowserModule(appConfig, { customMem0Client: sdkClient });
 
   const results = [];
   for (const target of LIVE_PRODUCTS) {

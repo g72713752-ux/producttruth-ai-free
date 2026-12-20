@@ -41,7 +41,7 @@ describe('Standalone Worker Payload Contract & Pipeline Execution', () => {
     const handler = createWorkerQueueHandler({
       config,
       logger,
-      stagehandModule: null,
+      browserModule: null,
       supabaseBackend: null,
     });
 
@@ -106,8 +106,8 @@ describe('Standalone Worker Payload Contract & Pipeline Execution', () => {
       backend,
       config,
       logger,
-      getStagehandModule: async () => {
-        throw new Error('Should not initialize Stagehand for already COMPLETED job');
+      getBrowserModule: async () => {
+        throw new Error('Should not initialize Hermes browser for already COMPLETED job');
       },
     });
 

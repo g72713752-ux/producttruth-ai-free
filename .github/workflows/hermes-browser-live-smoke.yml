@@ -1,0 +1,113 @@
+name: Hermes Browser Live Marketplace Diagnostics V2 (Manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      execution_mode:
+        description: 'Diagnostic execution mode (live or fixture)'
+        required: true
+        default: 'live'
+        type: choice
+        options:
+          - live
+          - fixture
+      amazon_test_url:
+        description: 'Public Amazon product URL to test independently'
+        required: false
+        default: ''
+        type: string
+      flipkart_test_url:
+        description: 'Public Flipkart product URL to test independently'
+        required: false
+        default: ''
+        type: string
+      run_amazon:
+        description: 'Execute Amazon diagnostic'
+        required: false
+        default: true
+        type: boolean
+      run_flipkart:
+        description: 'Execute Flipkart diagnostic'
+        required: false
+        default: true
+        type: boolean
+      review_limit:
+        description: 'Maximum reviews per marketplace (capped safely at 20)'
+        required: false
+        default: '5'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hermes-browser-live-diagnostics
+  cancel-in-progress: false
+
+jobs:
+  live-diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: browser-live
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: 10.34.7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.12.0'
+          cache: 'pnpm'
+
+      - name: Install Chromium for Hermes local launcher
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends chromium
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build packages and Hermes browser worker
+        run: pnpm --filter "./packages/*" build && pnpm --filter @producttruth/worker build
+
+      - name: Run independent Hermes Amazon & Flipkart live diagnostics
+        env:
+          BROWSER_EXECUTABLE_PATH: /usr/bin/chromium
+          SCRAPING_PROVIDER: browser
+          BROWSER_ENABLED: 'true'
+          BROWSER_HEADLESS: 'true'
+          BROWSER_PROVIDER: ${{ vars.BROWSER_PROVIDER || 'local' }}
+          RUN_LIVE_BROWSER_TESTS: ${{ inputs.execution_mode == 'live' && 'true' || 'false' }}
+          DIAGNOSTIC_MODE: ${{ inputs.execution_mode }}
+          AMAZON_TEST_URL: ${{ inputs.amazon_test_url }}
+          FLIPKART_TEST_URL: ${{ inputs.flipkart_test_url }}
+          BROWSER_TEST_AMAZON_URL: ${{ vars.BROWSER_TEST_AMAZON_URL }}
+          BROWSER_TEST_FLIPKART_URL: ${{ vars.BROWSER_TEST_FLIPKART_URL }}
+          RUN_AMAZON: ${{ inputs.run_amazon }}
+          RUN_FLIPKART: ${{ inputs.run_flipkart }}
+          REVIEW_LIMIT: ${{ inputs.review_limit }}
+          DIAGNOSTICS_ARTIFACTS_DIR: artifacts/browser-live-diagnostics
+          DIAGNOSTICS_STRICT_EXIT: 'true'
+          BROWSERBASE_API_KEY: ${{ secrets.BROWSERBASE_API_KEY }}
+          BROWSERBASE_PROJECT_ID: ${{ secrets.BROWSERBASE_PROJECT_ID }}
+          BROWSER_MODEL_PROVIDER: ${{ vars.BROWSER_MODEL_PROVIDER }}
+          BROWSER_MODEL_NAME: ${{ vars.BROWSER_MODEL_NAME }}
+          BROWSER_MODEL_API_KEY: ${{ secrets.BROWSER_MODEL_API_KEY }}
+          BROWSER_MODEL_BASE_URL: ${{ vars.BROWSER_MODEL_BASE_URL }}
+        run: node apps/worker/dist/browser/diagnostics/run-diagnostics.cli.js
+
+      - name: Upload diagnostic artifacts (always, including on failure)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hermes-browser-live-diagnostics
+          path: |
+            artifacts/browser-live-diagnostics/report.json
+            artifacts/browser-live-diagnostics/report.md
+          if-no-files-found: error
+          retention-days: 14

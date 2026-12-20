@@ -331,41 +331,23 @@ export function AdminWorkspace({ activeSection }: { activeSection: AdminSection 
         {activeSection === 'system-health' && (
           <Card className="space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold">
-                System, Stagehand Browser &amp; Mem0 Intelligence Health
-              </h2>
-              <div className="flex items-center gap-2">
-                {Boolean(
-                  health &&
-                  typeof health === 'object' &&
-                  'mem0' in health &&
-                  health.mem0 &&
-                  typeof health.mem0 === 'object' &&
-                  'enabled' in health.mem0,
-                ) && (
-                  <Badge tone={(health!.mem0 as { enabled: boolean }).enabled ? 'info' : 'neutral'}>
-                    {(health!.mem0 as { enabled: boolean }).enabled
-                      ? 'Mem0 Enabled'
-                      : 'Mem0 Disabled'}
-                  </Badge>
-                )}
-                {Boolean(
-                  health &&
-                  typeof health === 'object' &&
-                  'browser' in health &&
-                  health.browser &&
-                  typeof health.browser === 'object' &&
-                  'healthy' in health.browser,
-                ) && (
-                  <Badge
-                    tone={(health!.browser as { healthy: boolean }).healthy ? 'success' : 'danger'}
-                  >
-                    {(health!.browser as { healthy: boolean }).healthy
-                      ? 'Browser Ready'
-                      : 'Browser Unhealthy'}
-                  </Badge>
-                )}
-              </div>
+              <h2 className="text-base font-semibold">System &amp; Stagehand Browser Health</h2>
+              {Boolean(
+                health &&
+                typeof health === 'object' &&
+                'browser' in health &&
+                health.browser &&
+                typeof health.browser === 'object' &&
+                'healthy' in health.browser,
+              ) && (
+                <Badge
+                  tone={(health!.browser as { healthy: boolean }).healthy ? 'success' : 'danger'}
+                >
+                  {(health!.browser as { healthy: boolean }).healthy
+                    ? 'Browser Ready'
+                    : 'Browser Unhealthy'}
+                </Badge>
+              )}
             </div>
             <pre className="overflow-auto rounded-lg bg-slate-950 p-4 text-xs text-slate-100">
               {JSON.stringify(health, null, 2)}

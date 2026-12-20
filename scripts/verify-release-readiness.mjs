@@ -13,7 +13,7 @@ import {
   resolvePipelineAIProvider,
   SupabasePipelineBackend,
 } from '../apps/worker/dist/pipeline/index.js';
-import { BrowserFactory, createStagehandModule } from '../apps/worker/dist/stagehand/index.js';
+import { createWorkerBrowserModule } from '../apps/worker/dist/browser/index.js';
 
 const requireFromApi = createRequire(resolve(process.cwd(), 'apps/api/package.json'));
 const { createClient } = requireFromApi('@supabase/supabase-js');
@@ -50,7 +50,7 @@ const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY;
 const REDIS_URL = process.env.REDIS_URL;
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
 const OPENAI_BASE_URL = process.env.OPENAI_BASE_URL || 'https://api.tokenrouter.com/v1';
-const AI_MODEL = process.env.AI_MODEL || 'deepseek/deepseek-v4.1-flash-1017-free';
+const AI_MODEL = process.env.AI_MODEL || 'deepseek/deepseek-v4.1-flash-1214-free';
 
 if (!SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY || !SUPABASE_SECRET_KEY || !REDIS_URL) {
   console.error('Missing required Supabase or Redis environment variables.');
@@ -411,21 +411,21 @@ async function runPhase1AiReliability(report) {
 }
 
 async function runPhase2MarketplaceMatrix(report, cleanupTracker) {
-  console.log('[Phase 2] Running expanded Stagehand local Chromium marketplace matrix...');
+  console.log('[Phase 2] Running expanded Hermes local Chromium marketplace matrix...');
   const config = loadConfig({
     ...process.env,
-    SCRAPING_PROVIDER: 'stagehand',
-    STAGEHAND_ENABLED: 'true',
-    STAGEHAND_BROWSER_PROVIDER: 'local',
-    STAGEHAND_HEADLESS: 'true',
-    STAGEHAND_BROWSER_MAX_CONCURRENCY: '1',
-    STAGEHAND_PAGE_TIMEOUT_MS: '30000',
-    STAGEHAND_JOB_TIMEOUT_MS: '60000',
-    STAGEHAND_MAX_PAGES_PER_JOB: '2',
-    STAGEHAND_MAX_REVIEWS_PER_PRODUCT: '5',
+    SCRAPING_PROVIDER: 'browser',
+    BROWSER_ENABLED: 'true',
+    BROWSER_PROVIDER: 'local',
+    BROWSER_HEADLESS: 'true',
+    BROWSER_MAX_CONCURRENCY: '1',
+    BROWSER_PAGE_TIMEOUT_MS: '30000',
+    BROWSER_JOB_TIMEOUT_MS: '60000',
+    BROWSER_MAX_PAGES_PER_JOB: '2',
+    BROWSER_MAX_REVIEWS_PER_PRODUCT: '5',
   });
 
-  const stagehandMod = createStagehandModule(config);
+  const browserMod = createWorkerBrowserModule(config);
   const results = [];
   let succeededAmazonUrl = null;
   let firstAmazonReviews = [];
@@ -433,7 +433,7 @@ async function runPhase2MarketplaceMatrix(report, cleanupTracker) {
   for (const item of MARKETPLACE_MATRIX) {
     const started = Date.now();
     try {
-      const run = await stagehandMod.provider.start({
+      const run = await browserMod.provider.start({
         marketplace: item.marketplace,
         countryCode: 'IN',
         productExternalId: item.externalId,
@@ -441,10 +441,10 @@ async function runPhase2MarketplaceMatrix(report, cleanupTracker) {
         maxReviews: 5,
         idempotencyKey: `rel-${item.marketplace}-${item.externalId}-${Date.now()}`,
       });
-      const details = stagehandMod.provider.getRunDetails(run.runId);
+      const details = browserMod.provider.getRunDetails(run.runId);
       let items = [];
       if (run.datasetId) {
-        const ds = await stagehandMod.provider.getDatasetItems(run.datasetId);
+        const ds = await browserMod.provider.getDatasetItems(run.datasetId);
         items = ds.items ?? [];
       }
 
@@ -466,7 +466,7 @@ async function runPhase2MarketplaceMatrix(report, cleanupTracker) {
         withVerified,
         pagesProcessed: details?.metrics.pagesProcessed ?? 0,
         durationMs: Date.now() - started,
-        activeBrowsersAfterRun: stagehandMod.resourceManager.activeCount,
+        activeBrowsersAfterRun: browserMod.resourceManager.activeCount,
       });
 
       if (item.marketplace === 'amazon' && items.length > 0 && !succeededAmazonUrl) {
@@ -482,7 +482,7 @@ async function runPhase2MarketplaceMatrix(report, cleanupTracker) {
         blockedReason: err instanceof Error ? err.message : String(err),
         collectedCount: 0,
         durationMs: Date.now() - started,
-        activeBrowsersAfterRun: stagehandMod.resourceManager.activeCount,
+        activeBrowsersAfterRun: browserMod.resourceManager.activeCount,
       });
     }
   }
@@ -524,8 +524,8 @@ async function runPhase2MarketplaceMatrix(report, cleanupTracker) {
       record_count: firstAmazonReviews.length,
       byte_size: 100,
       sha256: 'release-readiness-sha',
-      provider: 'stagehand',
-      actor_id: 'stagehand:amazon:local',
+      provider: 'hermes-browser',
+      actor_id: 'hermes-browser:amazon:local',
       actor_version: 'v1',
       normalization_version: 'v1.0.0',
       is_sample: false,
@@ -603,27 +603,18 @@ async function runPhase3BrowserbaseCheck(report) {
   const hasBbKey = Boolean(process.env.BROWSERBASE_API_KEY);
   let missingKeyRefusedFallback = false;
   try {
-    await BrowserFactory.createBrowser({
-      enabled: true,
-      browserProvider: 'browserbase',
-      headless: true,
-      maxConcurrency: 1,
-      browserStartTimeoutMs: 10000,
-      pageTimeoutMs: 10000,
-      jobTimeoutMs: 20000,
-      maxPagesPerJob: 2,
-      maxReviewsPerProduct: 5,
-      maxRetries: 1,
-      modelProvider: '',
-      modelName: '',
-      modelApiKey: '',
-      modelBaseUrl: '',
-      browserbaseApiKey: '',
-      browserbaseProjectId: '',
-      chromeExecutablePath: '',
+    const missingCfg = loadConfig({
+      ...process.env,
+      SCRAPING_PROVIDER: 'browser',
+      BROWSER_ENABLED: 'true',
+      BROWSER_PROVIDER: 'browserbase',
+      BROWSERBASE_API_KEY: '',
+      BROWSERBASE_PROJECT_ID: '',
     });
+    const mod = createWorkerBrowserModule(missingCfg);
+    await mod.sessionManager.startSession({ scrapingJobId: 'bb-missing-check' });
   } catch (err) {
-    missingKeyRefusedFallback = /BROWSERBASE_API_KEY is required/i.test(
+    missingKeyRefusedFallback = /not configured or missing credentials|BROWSERBASE_API_KEY/i.test(
       err instanceof Error ? err.message : String(err),
     );
   }
@@ -637,36 +628,26 @@ async function runPhase3BrowserbaseCheck(report) {
   };
 
   if (hasBbKey) {
-    let browser = null;
+    let mod = null;
     try {
-      browser = await BrowserFactory.createBrowser({
-        enabled: true,
-        browserProvider: 'browserbase',
-        headless: true,
-        maxConcurrency: 1,
-        browserStartTimeoutMs: 30000,
-        pageTimeoutMs: 30000,
-        jobTimeoutMs: 60000,
-        maxPagesPerJob: 2,
-        maxReviewsPerProduct: 5,
-        maxRetries: 1,
-        modelProvider: '',
-        modelName: '',
-        modelApiKey: '',
-        modelBaseUrl: '',
-        browserbaseApiKey: process.env.BROWSERBASE_API_KEY || '',
-        browserbaseProjectId: process.env.BROWSERBASE_PROJECT_ID || '',
-        chromeExecutablePath: '',
+      const liveBbCfg = loadConfig({
+        ...process.env,
+        SCRAPING_PROVIDER: 'browser',
+        BROWSER_ENABLED: 'true',
+        BROWSER_PROVIDER: 'browserbase',
+        BROWSERBASE_API_KEY: process.env.BROWSERBASE_API_KEY || '',
+        BROWSERBASE_PROJECT_ID: process.env.BROWSERBASE_PROJECT_ID || '',
       });
-      await browser.close();
-      browser = null;
+      mod = createWorkerBrowserModule(liveBbCfg);
+      const sess = await mod.sessionManager.startSession({ scrapingJobId: 'bb-live-check' });
+      await mod.sessionManager.closeSession(sess.metadata.sessionId);
       browserbaseLive = {
         status: 'PASSED',
         reason: 'Live Browserbase session launched and closed cleanly.',
         missingKeyRefusesLocalFallback: missingKeyRefusedFallback,
       };
     } catch (err) {
-      if (browser) await browser.close().catch(() => undefined);
+      await mod?.sessionManager.closeAllSessions().catch(() => undefined);
       browserbaseLive = {
         status: 'FAILED',
         reason: err instanceof Error ? err.message : String(err),
@@ -691,12 +672,12 @@ async function runPhase4ConcurrentWorkersApiAndLoad(report, cleanupTracker) {
     APP_ENV: 'staging',
     PERSISTENCE_MODE: 'supabase',
     QUEUE_MODE: 'bullmq',
-    SCRAPING_PROVIDER: 'stagehand',
-    STAGEHAND_ENABLED: 'true',
-    STAGEHAND_BROWSER_PROVIDER: 'local',
-    STAGEHAND_HEADLESS: 'true',
-    STAGEHAND_MAX_REVIEWS_PER_PRODUCT: '5',
-    STAGEHAND_MAX_PAGES_PER_JOB: '2',
+    SCRAPING_PROVIDER: 'browser',
+    BROWSER_ENABLED: 'true',
+    BROWSER_PROVIDER: 'local',
+    BROWSER_HEADLESS: 'true',
+    BROWSER_MAX_REVIEWS_PER_PRODUCT: '5',
+    BROWSER_MAX_PAGES_PER_JOB: '2',
     WORKER_CONCURRENCY: '1',
     AI_PROVIDER: 'tokenrouter',
     AI_MODEL,

@@ -52,35 +52,115 @@ export class AdminController {
 
   @Get('overview')
   @ApiOperation({ summary: 'Get operational metrics overview (admin only)' })
-  async getOverview() {
-    return this.store.repositories.admin.getOverviewMetrics();
+  getOverview() {
+    const state = this.store.readLocalState();
+    const today = new Date().toISOString().slice(0, 10);
+    const completed = state.analysisJobs.filter((j) => j.status === 'COMPLETED').length;
+    const failed = state.analysisJobs.filter((j) => j.status === 'FAILED').length;
+    const partial = state.analysisJobs.filter((j) => j.status === 'PARTIAL').length;
+
+    const totalReviews = state.reviews.length;
+    const qualified = state.reviewQualityChecks.filter(
+      (q) => q.classification === 'QUALIFIED',
+    ).length;
+    const duplicates = state.reviewQualityChecks.filter(
+      (q) => q.classification === 'DUPLICATE',
+    ).length;
+    const suspicious = state.reviewQualityChecks.filter(
+      (q) => q.classification === 'SUSPICIOUS_PATTERN',
+    ).length;
+
+    const marketplaceDistribution = {
+      amazon: state.productListings.filter((l) => l.marketplace === 'amazon').length,
+      flipkart: state.productListings.filter((l) => l.marketplace === 'flipkart').length,
+    };
+
+    const spendTodayUsd = state.usageLedger
+      .filter((l) => l.created_at.startsWith(today))
+      .reduce((sum, l) => sum + Number(l.actual_cost_usd ?? l.estimated_cost_usd ?? 0), 0);
+
+    return {
+      totalUsers: state.profiles.length,
+      totalJobs: state.analysisJobs.length,
+      completedJobs: completed,
+      failedJobs: failed,
+      partialJobs: partial,
+      marketplaceDistribution,
+      reviewsCollected: totalReviews,
+      reviewsQualified: qualified,
+      duplicateRate: totalReviews > 0 ? Math.round((duplicates / totalReviews) * 1000) / 10 : 0,
+      suspiciousRate: totalReviews > 0 ? Math.round((suspicious / totalReviews) * 1000) / 10 : 0,
+      spendTodayUsd: Math.round(spendTodayUsd * 10000) / 10000,
+      killSwitch: state.systemSettings['scraping.kill_switch'] ?? { enabled: false, reason: null },
+    };
   }
 
   @Get('jobs')
   @ApiOperation({ summary: 'List all analysis jobs metadata without exposing review text' })
-  async getJobs() {
-    const items = await this.store.repositories.admin.listAllJobs();
-    return { items, total: items.length };
+  getJobs() {
+    const jobs = this.store
+      .readLocalState()
+      .analysisJobs.sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return { items: jobs, total: jobs.length };
   }
 
   @Post('jobs/:jobId/retry')
   @ApiOperation({ summary: 'Retry an eligible failed analysis job' })
   async retryJob(@CurrentUser() admin: AuthUserContext, @Param('jobId') jobId: string) {
-    const updated = await this.store.repositories.admin.retryJob(admin.userId, jobId);
-    if (!updated) {
+    const job = this.store.readLocalState().analysisJobs.find((j) => j.id === jobId);
+    if (!job) {
       throw new NotFoundException({ errorCode: 'JOB_NOT_FOUND', message: 'Job not found.' });
     }
+
+    this.store.mutateLocalState((s) => {
+      const target = s.analysisJobs.find((j) => j.id === jobId);
+      if (target) {
+        target.status = 'QUEUED';
+        target.progress = 0;
+        target.error_code = null;
+        target.error_message = null;
+        target.completed_at = null;
+      }
+      s.auditLogs.push({
+        id: this.store.newId(),
+        actor_user_id: admin.userId,
+        action: 'JOB_RETRY',
+        target_type: 'analysis_job',
+        target_id: jobId,
+        details: {},
+        ip_address: null,
+        created_at: new Date().toISOString(),
+      });
+    });
+
     await this.pipelineRunner.enqueueAnalysisJob(jobId);
     return { jobId, status: 'QUEUED' };
   }
 
   @Post('jobs/:jobId/cancel')
   @ApiOperation({ summary: 'Cancel an active analysis job as administrator' })
-  async cancelJob(@CurrentUser() admin: AuthUserContext, @Param('jobId') jobId: string) {
-    const cancelled = await this.store.repositories.admin.cancelJob(admin.userId, jobId);
-    if (!cancelled) {
+  cancelJob(@CurrentUser() admin: AuthUserContext, @Param('jobId') jobId: string) {
+    const job = this.store.readLocalState().analysisJobs.find((j) => j.id === jobId);
+    if (!job) {
       throw new NotFoundException({ errorCode: 'JOB_NOT_FOUND', message: 'Job not found.' });
     }
+    this.store.mutateLocalState((s) => {
+      const target = s.analysisJobs.find((j) => j.id === jobId);
+      if (target) {
+        target.status = 'CANCELLED';
+        target.completed_at = new Date().toISOString();
+      }
+      s.auditLogs.push({
+        id: this.store.newId(),
+        actor_user_id: admin.userId,
+        action: 'JOB_CANCEL',
+        target_type: 'analysis_job',
+        target_id: jobId,
+        details: {},
+        ip_address: null,
+        created_at: new Date().toISOString(),
+      });
+    });
     return { jobId, status: 'CANCELLED' };
   }
 
@@ -88,33 +168,66 @@ export class AdminController {
   @ApiOperation({
     summary: 'Inspect scraping jobs, Stagehand browser sessions, runs, and checkpoints',
   })
-  async getScrapingMetadata() {
-    return this.store.repositories.admin.getScrapingMetadata();
+  getScrapingMetadata() {
+    const state = this.store.readLocalState();
+    return {
+      scrapingJobs: state.scrapingJobs,
+      scrapingRuns: state.scrapingRuns,
+      browserSessions: state.browserSessions.map((s) => ({
+        id: s.id,
+        scrapingJobId: s.scraping_job_id,
+        browserProvider: s.browser_provider,
+        state: s.state,
+        startedAt: s.started_at,
+        lastActiveAt: s.last_active_at,
+        closedAt: s.closed_at,
+        failureReason: s.failure_reason,
+      })),
+      browserRuns: state.browserRuns,
+      scrapingPageCheckpoints: state.scrapingPageCheckpoints,
+    };
   }
 
   @Get('providers')
   @ApiOperation({ summary: 'Get configured scraping and AI provider statuses' })
-  async getProviders() {
-    return this.store.repositories.admin.getProvidersAndSettings();
+  getProviders() {
+    const state = this.store.readLocalState();
+    return {
+      providers: state.providerConfigs,
+      systemSettings: state.systemSettings,
+    };
   }
 
   @Get('usage')
   @ApiOperation({ summary: 'Get usage ledger and daily user Data Lab usage' })
-  async getUsage() {
-    return this.store.repositories.admin.getUsageAndDailyQuota();
+  getUsage() {
+    const state = this.store.readLocalState();
+    return {
+      usageLedger: state.usageLedger,
+      dailyUsage: state.dataLabUsage,
+    };
   }
 
   @Get('users')
   @ApiOperation({ summary: 'List registered user profiles and roles (admin only)' })
-  async getUsers() {
-    const items = await this.store.repositories.admin.listUsers();
-    return { items, total: items.length };
+  getUsers() {
+    const state = this.store.readLocalState();
+    const users = state.profiles.map((p) => ({
+      id: p.id,
+      email: p.email,
+      fullName: p.full_name,
+      roles: state.userRoles.filter((r) => r.user_id === p.id).map((r) => r.role),
+      createdAt: p.created_at,
+    }));
+    return { items: users, total: users.length };
   }
 
   @Get('audit-logs')
   @ApiOperation({ summary: 'List administrative audit logs' })
-  async getAuditLogs() {
-    const items = await this.store.repositories.admin.listAuditLogs();
+  getAuditLogs() {
+    const items = this.store
+      .readLocalState()
+      .auditLogs.sort((a, b) => b.created_at.localeCompare(a.created_at));
     return { items, total: items.length };
   }
 
@@ -125,38 +238,13 @@ export class AdminController {
   async getSystemHealth() {
     const aiHealth = await this.pipelineRunner.resolveAIProvider().healthCheck();
     const browserHealth = await this.pipelineRunner.getBrowserHealth();
-    const mem0Health = await this.pipelineRunner.getMem0Observability();
-    let dbHealthy = true;
-    if (this.store.isSupabaseMode) {
-      try {
-        await this.store.requireSupabaseRepo().ping(2000);
-      } catch {
-        dbHealthy = false;
-      }
-    }
-    let queueHealthy = true;
-    if (this.store.config.QUEUE_MODE === 'bullmq') {
-      try {
-        await this.pipelineRunner.pingRedis(2000);
-      } catch {
-        queueHealthy = false;
-      }
-    }
     return {
       api: { healthy: true, persistenceMode: this.store.config.PERSISTENCE_MODE },
-      database: { healthy: dbHealthy, mode: this.store.config.PERSISTENCE_MODE },
-      queue: { mode: this.store.config.QUEUE_MODE, healthy: queueHealthy },
+      queue: { mode: this.store.config.QUEUE_MODE, healthy: true },
       browser: browserHealth,
       ai: aiHealth,
-      mem0: mem0Health,
       checkedAt: new Date().toISOString(),
     };
-  }
-
-  @Get('mem0-observability')
-  @ApiOperation({ summary: 'Read-only Mem0 continuous scraping intelligence status and stats' })
-  async getMem0Observability() {
-    return this.pipelineRunner.getMem0Observability();
   }
 
   @Get('browser-health')
@@ -167,27 +255,64 @@ export class AdminController {
 
   @Patch('quotas')
   @ApiOperation({ summary: 'Update free-tier live scraping quota limits' })
-  async updateQuotas(
+  updateQuotas(
     @CurrentUser() admin: AuthUserContext,
     @Body(new ZodValidationPipe(UpdateQuotasSchema)) body: z.infer<typeof UpdateQuotasSchema>,
   ) {
-    await this.store.repositories.admin.updateQuotas(admin.userId, body);
+    this.store.mutateLocalState((s) => {
+      s.systemSettings['quotas.free_tier'] = body;
+      s.auditLogs.push({
+        id: this.store.newId(),
+        actor_user_id: admin.userId,
+        action: 'UPDATE_QUOTAS',
+        target_type: 'system_settings',
+        target_id: 'quotas.free_tier',
+        details: body,
+        ip_address: null,
+        created_at: new Date().toISOString(),
+      });
+    });
     return { updated: true, quotas: body };
   }
 
   @Patch('settings')
   @ApiOperation({ summary: 'Update global scraping budget or provider enablement' })
-  async updateSettings(
+  updateSettings(
     @CurrentUser() admin: AuthUserContext,
     @Body(new ZodValidationPipe(UpdateSettingsSchema)) body: z.infer<typeof UpdateSettingsSchema>,
   ) {
-    await this.store.repositories.admin.updateSettings(admin.userId, body);
+    this.store.mutateLocalState((s) => {
+      if (body.dailyGlobalBudgetUsd !== undefined) {
+        s.systemSettings['scraping.daily_global_budget_usd'] = {
+          limit: body.dailyGlobalBudgetUsd,
+        };
+      }
+      if (body.providerUpdates) {
+        for (const upd of body.providerUpdates) {
+          const target = s.providerConfigs.find(
+            (p) => p.providerType === upd.providerType && p.providerName === upd.providerName,
+          );
+          if (target) target.enabled = upd.enabled;
+        }
+      }
+      s.auditLogs.push({
+        id: this.store.newId(),
+        actor_user_id: admin.userId,
+        action: 'UPDATE_SETTINGS',
+        target_type: 'system_settings',
+        target_id: 'global',
+        details: body,
+        ip_address: null,
+        created_at: new Date().toISOString(),
+      });
+    });
+
     return { updated: true };
   }
 
   @Post('scraping/kill-switch')
   @ApiOperation({ summary: 'Activate the global live scraping kill switch' })
-  async activateKillSwitch(
+  activateKillSwitch(
     @CurrentUser() admin: AuthUserContext,
     @Body(new ZodValidationPipe(KillSwitchSchema)) body: z.infer<typeof KillSwitchSchema>,
   ) {
@@ -195,15 +320,39 @@ export class AdminController {
       enabled: true,
       reason: body.reason ?? 'Activated by administrator',
     };
-    await this.store.repositories.admin.setKillSwitch(admin.userId, setting);
+    this.store.mutateLocalState((s) => {
+      s.systemSettings['scraping.kill_switch'] = setting;
+      s.auditLogs.push({
+        id: this.store.newId(),
+        actor_user_id: admin.userId,
+        action: 'ACTIVATE_KILL_SWITCH',
+        target_type: 'system_settings',
+        target_id: 'scraping.kill_switch',
+        details: setting,
+        ip_address: null,
+        created_at: new Date().toISOString(),
+      });
+    });
     return { killSwitch: setting };
   }
 
   @Post('scraping/resume')
   @ApiOperation({ summary: 'Deactivate the global live scraping kill switch' })
-  async resumeScraping(@CurrentUser() admin: AuthUserContext) {
+  resumeScraping(@CurrentUser() admin: AuthUserContext) {
     const setting = { enabled: false, reason: null };
-    await this.store.repositories.admin.setKillSwitch(admin.userId, setting);
+    this.store.mutateLocalState((s) => {
+      s.systemSettings['scraping.kill_switch'] = setting;
+      s.auditLogs.push({
+        id: this.store.newId(),
+        actor_user_id: admin.userId,
+        action: 'RESUME_SCRAPING',
+        target_type: 'system_settings',
+        target_id: 'scraping.kill_switch',
+        details: setting,
+        ip_address: null,
+        created_at: new Date().toISOString(),
+      });
+    });
     return { killSwitch: setting };
   }
 }

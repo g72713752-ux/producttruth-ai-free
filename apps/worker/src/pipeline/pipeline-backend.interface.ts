@@ -79,4 +79,9 @@ export interface IPipelineExecutionBackend {
   persistIntelligenceAndTruthScore(params: PersistIntelligenceAndTruthScoreParams): Promise<void>;
 
   recordLiveUsage(params: RecordLiveUsageParams): Promise<void>;
+
+  getAdminBrowserVisibility?(
+    userId: string,
+    analysisJobId?: string,
+  ): Promise<{ isAdmin: boolean; showVisibleWindow: boolean }>;
 }

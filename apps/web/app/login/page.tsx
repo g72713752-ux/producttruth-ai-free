@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { BarChart3 } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { Button, Card, Input } from '@/components/ui/primitives';
 
@@ -20,8 +20,10 @@ export default function LoginPage() {
     setError(null);
     setSubmitting(true);
     try {
-      await login(email, password);
-      router.push('/dashboard');
+      await login(email.trim(), password);
+      const product = sessionStorage.getItem('pt_pending_url');
+      sessionStorage.removeItem('pt_pending_url');
+      router.replace(product ? `/analyze?url=${encodeURIComponent(product)}` : '/dashboard');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to sign in');
     } finally {
@@ -30,10 +32,13 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 dark:bg-slate-950">
+    <div className="auth-screen flex min-h-screen items-center justify-center bg-slate-50 px-4 dark:bg-slate-950">
       <Card className="w-full max-w-md space-y-6">
         <div className="space-y-1 text-center">
-          <BarChart3 className="mx-auto h-8 w-8 text-sky-600" />
+          <Link href="/" className="brand">
+            <ShieldCheck aria-hidden="true" />
+            ProductTruth AI
+          </Link>
           <h1 className="text-2xl font-bold">Sign in to ProductTruth AI</h1>
           <p className="text-xs text-slate-500">Access your reports, Data Lab, and assistant</p>
         </div>
@@ -45,6 +50,7 @@ export default function LoginPage() {
             <Input
               id="login-email"
               type="email"
+              autoComplete="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -58,6 +64,8 @@ export default function LoginPage() {
             <Input
               id="login-password"
               type="password"
+              maxLength={128}
+              autoComplete="current-password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -65,7 +73,10 @@ export default function LoginPage() {
             />
           </div>
           {error && (
-            <div className="rounded-lg bg-red-50 p-3 text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300">
+            <div
+              role="alert"
+              className="rounded-lg bg-red-50 p-3 text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300"
+            >
               {error}
             </div>
           )}

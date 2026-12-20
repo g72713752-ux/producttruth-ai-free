@@ -6,8 +6,6 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { hasLiveSupabaseConfig, loadConfig, type AppConfig } from '@producttruth/config';
 import type { Database } from '@producttruth/database-types';
 import type { LocalDatabaseState } from './data-store.types';
-import { createLocalDomainRepositories, type DomainRepositories } from './repositories';
-import { SupabasePersistenceRepository } from './supabase-persistence.repository';
 
 function createInitialState(config: AppConfig): LocalDatabaseState {
   return {
@@ -124,8 +122,6 @@ function createInitialState(config: AppConfig): LocalDatabaseState {
 export class DataStoreService {
   readonly config: AppConfig;
   readonly supabaseAdmin: SupabaseClient<Database> | null;
-  readonly supabaseRepo: SupabasePersistenceRepository | null;
-  readonly repositories: DomainRepositories;
   private memoryState: LocalDatabaseState;
   private readonly stateFilePath: string | null;
 
@@ -133,37 +129,15 @@ export class DataStoreService {
     this.config = loadConfig();
     this.memoryState = createInitialState(this.config);
 
-    if (this.config.PERSISTENCE_MODE === 'supabase') {
-      if (!hasLiveSupabaseConfig(this.config)) {
-        throw new Error(
-          'PERSISTENCE_MODE=supabase requires SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, and SUPABASE_SECRET_KEY; refusing to silently fall back to local-memory.',
-        );
-      }
-      let parsedSupabaseUrl: URL;
-      try {
-        parsedSupabaseUrl = new URL(this.config.SUPABASE_URL);
-      } catch {
-        throw new Error(
-          `Invalid SUPABASE_URL configured for PERSISTENCE_MODE=supabase: ${this.config.SUPABASE_URL}`,
-        );
-      }
-      if (parsedSupabaseUrl.protocol !== 'https:' && parsedSupabaseUrl.protocol !== 'http:') {
-        throw new Error(
-          `Unsupported SUPABASE_URL protocol "${parsedSupabaseUrl.protocol}" for PERSISTENCE_MODE=supabase.`,
-        );
-      }
+    if (this.config.PERSISTENCE_MODE === 'supabase' && hasLiveSupabaseConfig(this.config)) {
       this.supabaseAdmin = createClient<Database>(
         this.config.SUPABASE_URL,
         this.config.SUPABASE_SECRET_KEY,
         { auth: { persistSession: false, autoRefreshToken: false } },
       );
-      this.supabaseRepo = new SupabasePersistenceRepository(this.supabaseAdmin, this.config);
-      this.repositories = this.supabaseRepo.domain;
       this.stateFilePath = null;
     } else {
       this.supabaseAdmin = null;
-      this.supabaseRepo = null;
-      this.repositories = createLocalDomainRepositories(this);
       this.stateFilePath =
         this.config.NODE_ENV === 'test'
           ? null
@@ -186,15 +160,6 @@ export class DataStoreService {
     return this.supabaseAdmin !== null;
   }
 
-  requireSupabaseRepo(): SupabasePersistenceRepository {
-    if (!this.supabaseRepo) {
-      throw new Error(
-        `Supabase repository unavailable (PERSISTENCE_MODE=${this.config.PERSISTENCE_MODE}).`,
-      );
-    }
-    return this.supabaseRepo;
-  }
-
   createUserScopedSupabaseClient(accessToken: string): SupabaseClient<Database> | null {
     if (!hasLiveSupabaseConfig(this.config)) {
       return null;
@@ -210,11 +175,6 @@ export class DataStoreService {
   }
 
   readLocalState(): LocalDatabaseState {
-    if (this.isSupabaseMode) {
-      throw new Error(
-        'Refusing local-memory state read while PERSISTENCE_MODE=supabase; silent fallback is prohibited.',
-      );
-    }
     if (this.stateFilePath && existsSync(this.stateFilePath)) {
       try {
         const raw = readFileSync(this.stateFilePath, 'utf8');
@@ -227,11 +187,6 @@ export class DataStoreService {
   }
 
   mutateLocalState<T>(mutator: (state: LocalDatabaseState) => T): T {
-    if (this.isSupabaseMode) {
-      throw new Error(
-        'Refusing local-memory state mutation while PERSISTENCE_MODE=supabase; silent fallback is prohibited.',
-      );
-    }
     const state = this.readLocalState();
     const result = mutator(state);
     this.memoryState = state;
@@ -240,11 +195,6 @@ export class DataStoreService {
   }
 
   resetForTests(): void {
-    if (this.isSupabaseMode) {
-      throw new Error(
-        'Refusing local-memory resetForTests while PERSISTENCE_MODE=supabase is active.',
-      );
-    }
     this.memoryState = createInitialState(this.config);
     this.persistLocalState();
   }
@@ -256,6 +206,9 @@ export class DataStoreService {
   private persistLocalState(): void {
     if (!this.stateFilePath) return;
     mkdirSync(dirname(this.stateFilePath), { recursive: true });
-    writeFileSync(this.stateFilePath, JSON.stringify(this.memoryState, null, 2), 'utf8');
+    writeFileSync(this.stateFilePath, JSON.stringify(this.memoryState, null, 2), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
   }
 }

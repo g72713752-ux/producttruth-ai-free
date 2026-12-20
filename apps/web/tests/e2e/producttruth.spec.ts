@@ -9,7 +9,7 @@ test.describe('ProductTruth AI E2E Customer & Protection Flows', () => {
     // 1. Landing page
     await page.goto('/');
     await expect(page.getByText('ProductTruth AI').first()).toBeVisible();
-    await expect(page.getByText('EXPLICITLY LABELED SAMPLE DEMONSTRATION')).toBeVisible();
+    await expect(page.getByText('22 sample reviews')).toBeVisible();
 
     // 2. Protected route gates unauthenticated users
     await page.goto('/dashboard');
@@ -74,4 +74,32 @@ test.describe('ProductTruth AI E2E Customer & Protection Flows', () => {
     await page.click('button[type="submit"]');
     await page.waitForURL('**/dashboard');
   });
+});
+
+test('mobile samples, invalid input and URL handoff through signup', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Toggle navigation' }).click();
+  await expect(page.getByRole('link', { name: 'Log in' })).toBeVisible();
+  await page.getByRole('button', { name: 'Toggle navigation' }).click();
+  await page.getByRole('button', { name: 'Next sample' }).click();
+  await page.getByRole('button', { name: 'View full report' }).click();
+  await expect(page.getByRole('dialog')).toContainText('Nothing Phone');
+  await page.keyboard.press('Escape');
+  const input = page.getByLabel('Product URL');
+  await input.fill('not-a-product');
+  await page.getByRole('button', { name: 'Analyze', exact: true }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Paste a full Amazon' })).toBeVisible();
+  const url = 'https://www.amazon.in/dp/B09XS7JWHH';
+  await input.fill(url);
+  await page.getByRole('button', { name: 'Analyze', exact: true }).click();
+  await page.getByRole('link', { name: 'Create account' }).click();
+  await page.fill('#signup-email', `mobile-${Date.now()}@example.com`);
+  await page.fill('#signup-password', 'StrongPassword123!');
+  await page.click('button[type="submit"]');
+  await expect(page.locator('#product-url')).toHaveValue(url);
+  await expect(page.locator('#analysis-mode')).toHaveValue('standard');
+  await page.getByText('Flipkart Sample (5G Phone)').click();
+  await expect(page.locator('#analysis-mode')).toHaveValue('sample');
+  await expect(page.getByText('Product ID: MOBGTAGPTB3VS24W')).toBeVisible();
 });

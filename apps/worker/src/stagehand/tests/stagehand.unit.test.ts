@@ -94,14 +94,6 @@ describe('Stagehand security, validation, and resource unit checks', () => {
         hasReviewCards: true,
       }),
     ).toMatchObject({ pageType: 'REVIEW_PAGE', blocked: false });
-
-    expect(
-      PageAccessDetector.classify({
-        url: 'https://www.flipkart.com/product/product-reviews/itme27cc3a6437c4?pid=ACCHTDGBQBGYHGMY',
-        title: 'Flipkart',
-        bodyText: 'Just a quick repair needed Hang on, we are doing everything we can to fix this!',
-      }),
-    ).toMatchObject({ pageType: 'ERROR_PAGE', blocked: false });
   });
 
   it('validates extracted review candidates and rejects out-of-bounds ratings', () => {

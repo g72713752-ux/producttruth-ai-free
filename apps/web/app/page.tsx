@@ -1,227 +1,478 @@
 'use client';
 
-import React, { useState } from 'react';
+import { useEffect, useState, useRef, type FormEvent } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
-  BarChart3,
-  CheckCircle2,
-  Database,
-  Scale,
-  ShieldCheck,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  Link2,
   Sparkles,
+  Menu,
+  X,
+  Star,
+  ShieldCheck,
+  Scale,
+  Database,
+  Moon,
+  Sun,
+  ChartNoAxesCombined,
+  CheckCircle2,
+  TriangleAlert,
 } from 'lucide-react';
-import { Badge, Button, Card, Input } from '@/components/ui/primitives';
+import { useAuth } from '@/lib/auth-context';
 
-export default function LandingPage() {
-  const [previewUrl, setPreviewUrl] = useState('https://www.amazon.in/dp/B09XS7JWHH');
-  const detectedMarketplace = previewUrl.includes('amazon.')
-    ? 'Amazon'
-    : previewUrl.includes('flipkart.')
-      ? 'Flipkart'
-      : 'Enter an Amazon or Flipkart URL';
+const examples = [
+  {
+    name: 'Sony WH-1000XM5',
+    description: 'Wireless Noise Canceling Headphones',
+    photo: 'headphones',
+    market: 'Amazon',
+    rating: '4.5',
+    reviews: 22,
+    score: 86,
+    high: 'Noise cancellation',
+    low: 'Earcup warmth',
+    summary:
+      'Listeners praise the quiet ride and long battery life. Several mention warm earcups during extended sessions and touch controls that can be sensitive in cold weather.',
+    aspects: [
+      ['Battery life', 91],
+      ['Audio quality', 89],
+      ['Noise cancellation', 88],
+      ['Comfort', 76],
+    ],
+  },
+  {
+    name: 'Nothing Phone (2a)',
+    description: '5G Smartphone, 128 GB',
+    photo: 'phone',
+    market: 'Flipkart',
+    rating: '4.3',
+    reviews: 21,
+    score: 81,
+    high: 'Display quality',
+    low: 'Gaming heat',
+    summary:
+      'Buyers like the bright display and all-day battery. The phone can run warm during longer gaming sessions, and camera results vary in low light.',
+    aspects: [
+      ['Display', 92],
+      ['Battery life', 88],
+      ['Camera', 78],
+      ['Thermals', 66],
+    ],
+  },
+];
+const weights = [
+  ['Customer experience', 35, 'Star ratings and sentiment in the review text.'],
+  ['Aspect satisfaction', 25, 'How buyers rate specific product features.'],
+  ['Consistency', 15, 'How closely buyer experiences agree.'],
+  ['Recent experience', 15, 'Reviews from the past 90 days, when available.'],
+  ['Evidence quality', 10, 'Review detail, completeness and originality.'],
+] as const;
+const faq = [
+  [
+    'Which product links can I use?',
+    'Use a full Amazon India, US or UK product link or a Flipkart India product link. Shortened and search result links are not supported.',
+  ],
+  [
+    'How is the Truth Score calculated?',
+    'AI classifies review topics and sentiment. A fixed formula then combines five measures, so the same inputs produce the same score. Products need at least 10 qualified reviews to receive a score.',
+  ],
+  [
+    'Can ProductTruth detect fake reviews?',
+    'It flags patterns such as repeated phrases, bursts of reviews, and ratings that contradict the text. These signals are reasons to look closer, not proof that a review is fake.',
+  ],
+  [
+    'Can I try it for free?',
+    'Yes. Open either sample report without an account, or create a free account to run the complete sample pipeline and explore Data Lab. Live collection requires a configured browser provider and is subject to quotas.',
+  ],
+];
 
+function Marketplace({ amazon = false }: { amazon?: boolean }) {
+  return amazon ? (
+    <span className="amazon">
+      amazon
+      <svg viewBox="0 0 50 10" aria-hidden="true">
+        <path fill="#ff9900" d="M1 1Q22 12 43 2Q24 17 1 1M38 2Q43 -1 47 1Q48 5 43 8L45 3Z" />
+      </svg>
+    </span>
+  ) : (
+    <span className="flip">
+      <i>Flipkart</i>
+      <svg viewBox="0 0 25 26" width="20" aria-hidden="true">
+        <path d="M7 7C7 -1 18 -1 18 7" fill="none" stroke="#2874ee" strokeWidth="2" />
+        <rect y="5" width="24" height="20" rx="3" fill="#ffda21" />
+        <path
+          d="M17 10Q12 8 11 14H6L5 16H10L8 23H12L14 16H18L19 13H15Q15 12 18 12Z"
+          fill="#2874ee"
+        />
+      </svg>
+    </span>
+  );
+}
+function Waves() {
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      <header className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
-          <div className="flex items-center gap-2 font-bold">
-            <BarChart3 className="h-5 w-5 text-sky-600" />
-            <span>ProductTruth AI</span>
-          </div>
-          <nav className="flex items-center gap-3">
-            <Link href="/login">
-              <Button variant="ghost" size="sm">
-                Log In
-              </Button>
-            </Link>
-            <Link href="/signup">
-              <Button size="sm">Get Started Free</Button>
-            </Link>
+    <svg aria-hidden="true" viewBox="0 0 1500 480" preserveAspectRatio="none" className="waves">
+      <defs>
+        <linearGradient id="ribbon">
+          <stop stopColor="#5598ff" />
+          <stop offset=".35" stopColor="#91baff" stopOpacity="0" />
+          <stop offset=".65" stopColor="#c2acff" stopOpacity="0" />
+          <stop offset="1" stopColor="#9e79ff" />
+        </linearGradient>
+      </defs>
+      {Array.from({ length: 46 }, (_, i) => (
+        <path
+          key={i}
+          d={`M-30 ${92 + i * 6.3} C180 ${100 + i * 1.5} 206 ${440 - i * 3} 540 ${335 + i * 1.5} S960 ${380 + i} 1070 ${344 - i * 1.7} C1270 ${300 + i * 3} 1320 ${75 + i * 2} 1530 ${82 + i * 6}`}
+          stroke="url(#ribbon)"
+          strokeWidth="1.65"
+          strokeLinecap="round"
+          strokeDasharray="0.1 6"
+          fill="none"
+        />
+      ))}
+    </svg>
+  );
+}
+
+export default function Landing() {
+  const { user, theme, toggleTheme, loading } = useAuth();
+  const router = useRouter();
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 600px)');
+    const sync = () => setCompact(media.matches);
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
+  const [url, setUrl] = useState('');
+  const [error, setError] = useState('');
+  const [index, setIndex] = useState(0);
+  const [menu, setMenu] = useState(false);
+  const modal = useRef<HTMLDialogElement>(null);
+  const sample = examples[index]!;
+  function analyze(e: FormEvent) {
+    e.preventDefault();
+    let product;
+    try {
+      product = new URL(url.trim());
+      if (
+        !['https:', 'http:'].includes(product.protocol) ||
+        product.username ||
+        product.password ||
+        product.port ||
+        !(
+          (/^(www\.|m\.)?amazon\.(in|com|co\.uk)$/i.test(product.hostname) &&
+            /\/(dp|gp\/product)\/[a-z0-9]{10}(?:\/|$)/i.test(product.pathname)) ||
+          (/^(www\.|m\.)?flipkart\.com$/i.test(product.hostname) &&
+            product.pathname.includes('/p/'))
+        )
+      )
+        throw new Error();
+    } catch {
+      setError('Paste a full Amazon or Flipkart product page URL, including https://.');
+      return;
+    }
+    if (user) router.push(`/analyze?url=${encodeURIComponent(product.href)}`);
+    else {
+      sessionStorage.setItem('pt_pending_url', product.href);
+      router.push('/login?continue=analyze');
+    }
+  }
+  return (
+    <div className="landing" id="analyzer">
+      <header className="top">
+        <div className="top-inner">
+          <Link href="/" className="wordmark">
+            <img src="/mark.svg" width="35" height="39" alt="" />
+            <span>
+              ProductTruth <b>AI</b>
+            </span>
+          </Link>
+          <nav className={menu ? 'open' : ''} onClick={() => setMenu(false)}>
+            <a href="#analyzer">Analyzer</a>
+            <a href="#how">How it works</a>
+            <a href="#features">Features</a>
+            <a href="#faq">FAQ</a>
+            {!user && (
+              <Link className="mobile-only" href="/login">
+                Log in
+              </Link>
+            )}
+            <button className="mobile-only" onClick={toggleTheme}>
+              Switch to {theme === 'dark' ? 'light' : 'dark'} mode
+            </button>
           </nav>
+          <div className="actions">
+            <button onClick={toggleTheme} aria-label="Toggle theme">
+              {theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}
+            </button>
+            {!user && !loading && <Link href="/login">Log in</Link>}
+            <Link href={user ? '/dashboard' : '/signup'} className="cta">
+              {user ? 'Dashboard' : 'Get started'} <ArrowRight size={16} />
+            </Link>
+            <button
+              className="burger"
+              aria-label="Toggle navigation"
+              aria-expanded={menu}
+              onClick={() => setMenu(!menu)}
+            >
+              {menu ? <X /> : <Menu />}
+            </button>
+          </div>
         </div>
       </header>
-
-      <main className="mx-auto max-w-6xl space-y-20 px-6 py-16">
-        {/* Hero */}
-        <section className="grid gap-10 lg:grid-cols-2 lg:items-center">
-          <div className="space-y-6">
-            <Badge tone="info">Evidence-Backed Product Intelligence</Badge>
-            <h1 className="text-4xl font-bold tracking-tight sm:text-5xl">
-              Know what buyers actually experience — not just star averages.
+      <main>
+        <div className="intro">
+          <Waves />
+          <section className="hero">
+            <div className="eyebrow">
+              <Sparkles size={15} fill="currentColor" /> AI-powered review analysis
+            </div>
+            <h1>
+              See beyond the <span>stars.</span>
             </h1>
-            <p className="text-base leading-relaxed text-slate-600 dark:text-slate-400">
-              ProductTruth AI separates raw marketplace feedback, deterministic statistics, and AI
-              aspect classification into an auditable Product Truth Score with full review
-              provenance.
+            <p>
+              Turn Amazon and Flipkart reviews into a clear Truth Score,
+              <br className="desktop" /> real buyer insights, and red flags before you buy.
             </p>
-            <div className="flex flex-col gap-3 sm:flex-row">
-              <Input
-                value={previewUrl}
-                onChange={(e) => setPreviewUrl(e.target.value)}
-                aria-label="Product URL preview"
-                placeholder="Paste an Amazon or Flipkart product URL..."
+            <form onSubmit={analyze}>
+              <Link2 className="chain" size={23} />
+              <input
+                aria-label="Product URL"
+                placeholder={
+                  compact ? 'Paste a product link' : 'Paste an Amazon or Flipkart product link'
+                }
+                value={url}
+                onChange={(e) => {
+                  setUrl(e.target.value);
+                  setError('');
+                }}
+                maxLength={2048}
+                type="text"
+                inputMode="url"
               />
-              <Link href={`/analyze?url=${encodeURIComponent(previewUrl)}`}>
-                <Button size="lg" className="w-full sm:w-auto">
-                  Analyze <ArrowRight className="h-4 w-4" />
-                </Button>
+              {url && (
+                <button
+                  aria-label="Clear URL"
+                  type="button"
+                  onClick={() => {
+                    setUrl('');
+                    setError('');
+                  }}
+                >
+                  <X size={18} />
+                </button>
+              )}
+              <button disabled={loading} className="cta">
+                Analyze <ArrowRight size={20} />
+              </button>
+            </form>
+            {error && (
+              <div className="url-error" role="alert">
+                {error}
+              </div>
+            )}
+            <div className="supported">
+              Works with <Marketplace amazon /> <em /> <Marketplace />
+            </div>
+          </section>
+        </div>
+        <section className="preview" aria-label="Sample analyses">
+          <div className="section-head">
+            <h2>
+              <ChartNoAxesCombined size={22} /> Sample analysis
+            </h2>
+            <div className="controls">
+              <button
+                aria-label="Previous sample"
+                onClick={() => setIndex((index + examples.length - 1) % examples.length)}
+              >
+                <ChevronLeft />
+              </button>
+              <button
+                aria-label="Next sample"
+                onClick={() => setIndex((index + 1) % examples.length)}
+              >
+                <ChevronRight />
+              </button>
+            </div>
+          </div>
+          <article className="example" aria-live="polite">
+            <img className="product-photo" src={`/${sample.photo}.jpg`} alt={sample.name} />
+            <div className="product">
+              <div className="store-row">
+                <Marketplace amazon={!index} />
+                <span>•</span>
+                {sample.reviews} sample reviews
+              </div>
+              <h3>{sample.name}</h3>
+              <p>{sample.description}</p>
+              <div className="rating">
+                <b>{sample.rating}</b>
+                {[0, 1, 2, 3, 4].map((i) => (
+                  <Star
+                    key={i}
+                    size={17}
+                    fill="currentColor"
+                    style={i === 4 ? { clipPath: 'inset(0 40% 0 0)' } : {}}
+                  />
+                ))}
+                <span>Marketplace rating</span>
+              </div>
+            </div>
+            <div className="score">
+              <div className="truth-gauge">
+                <svg viewBox="0 0 110 110">
+                  <circle
+                    cx="55"
+                    cy="55"
+                    r="49"
+                    fill="none"
+                    stroke="var(--track)"
+                    strokeWidth="9"
+                  />
+                  <circle
+                    cx="55"
+                    cy="55"
+                    r="49"
+                    pathLength="100"
+                    strokeDasharray={`${sample.score} 100`}
+                    strokeLinecap="round"
+                    fill="none"
+                    stroke="#0ab681"
+                    strokeWidth="9"
+                    transform="rotate(-90 55 55)"
+                  />
+                </svg>
+                <b>{sample.score}</b>
+                <small>/100</small>
+              </div>
+              <div>
+                <h4>Truth Score</h4>
+                <span className="verdict">
+                  <ShieldCheck size={15} /> Very good
+                </span>
+                <button onClick={() => modal.current?.showModal()}>
+                  View full report <ArrowRight size={16} />
+                </button>
+              </div>
+            </div>
+          </article>
+          <dialog
+            ref={modal}
+            aria-label="Sample report"
+            onClick={(e) => {
+              if (e.target === modal.current) modal.current.close();
+            }}
+          >
+            <div className="detail">
+              <button
+                className="close"
+                aria-label="Close report"
+                onClick={() => modal.current?.close()}
+              >
+                <X />
+              </button>
+              <small>Illustrative sample · {sample.reviews} synthetic reviews</small>
+              <h2>{sample.name}</h2>
+              <strong>Truth Score: {sample.score}/100</strong>
+              <p>{sample.summary}</p>
+              <div className="signals">
+                <span>
+                  <CheckCircle2 />
+                  {sample.high}
+                </span>
+                <span>
+                  <TriangleAlert />
+                  {sample.low}
+                </span>
+              </div>
+              {sample.aspects.map(([name, value]) => (
+                <div className="aspect" key={name}>
+                  {name}
+                  <b>{value}</b>
+                  <progress value={value} max="100" />
+                </div>
+              ))}
+              <Link href={user ? '/analyze' : '/signup'} className="cta">
+                Try the analyzer <ArrowRight size={17} />
               </Link>
             </div>
-            <p className="text-xs text-slate-500">
-              Detected marketplace: <strong>{detectedMarketplace}</strong> • Supports Amazon
-              (IN/US/UK) and Flipkart (IN)
-            </p>
-          </div>
-
-          {/* Explicitly Labeled Sample Analysis Preview */}
-          <Card className="space-y-4 border-sky-200 dark:border-sky-900">
-            <div className="flex items-center justify-between">
-              <Badge tone="warning">EXPLICITLY LABELED SAMPLE DEMONSTRATION</Badge>
-              <span className="text-xs text-slate-500">Score v1.0.0</span>
-            </div>
-            <div>
-              <h2 className="text-lg font-semibold">
-                Sample Wireless Noise Cancelling Headphones (Demo Dataset)
-              </h2>
-              <p className="text-xs text-slate-500">
-                22 sample fixture reviews • Not a live marketplace scrape
-              </p>
-            </div>
-            <div className="grid grid-cols-3 gap-3 rounded-lg bg-slate-50 p-4 dark:bg-slate-800/60">
-              <div>
-                <div className="text-xs text-slate-500">Truth Score</div>
-                <div className="text-2xl font-bold text-emerald-600">79.4</div>
-              </div>
-              <div>
-                <div className="text-xs text-slate-500">Confidence</div>
-                <div className="text-2xl font-bold">74.2%</div>
-              </div>
-              <div>
-                <div className="text-xs text-slate-500">Suspicion</div>
-                <div className="text-sm font-semibold text-emerald-600">LOW</div>
-              </div>
-            </div>
-            <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
-              <div>• Battery satisfaction: 91/100 (8 positive mentions)</div>
-              <div>• Audio &amp; ANC: 86/100 (7 positive, 1 mixed)</div>
-              <div>• Reported concern: Earcup warmth &amp; touch sensor sensitivity in cold</div>
-            </div>
-          </Card>
+          </dialog>
         </section>
-
-        {/* Truth Score Formula */}
-        <section className="space-y-6">
-          <div className="max-w-2xl space-y-2">
-            <h2 className="text-2xl font-bold">How the Deterministic Truth Score Works</h2>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              AI classifies review sentiment and aspects, but never invents the final score. Every
-              score is reproducible from stored inputs using versioned deterministic weights.
-            </p>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-            {[
-              ['Customer Experience', '35%', 'Blends normalized ratings with text sentiment'],
-              ['Aspect Satisfaction', '25%', 'Category-specific attributes weighted by support'],
-              [
-                'Experience Consistency',
-                '15%',
-                'Measures rating dispersion (separate from positivity)',
-              ],
-              ['Recent Experience', '15%', 'Explicit 90-day window; marked unavailable if sparse'],
-              ['Evidence Quality', '10%', 'Completeness, specificity, and duplicate filtering'],
-            ].map(([title, weight, desc]) => (
-              <Card key={title} className="space-y-2">
-                <div className="text-xs font-semibold text-sky-600">{weight}</div>
-                <h3 className="font-semibold">{title}</h3>
-                <p className="text-xs text-slate-600 dark:text-slate-400">{desc}</p>
-              </Card>
+        <section className="explain" id="how">
+          <h2>How it works</h2>
+          <p>
+            Paste a product link, choose a review sample or live collection, and inspect the
+            results. AI classifies the feedback. A transparent formula calculates your Truth Score.
+          </p>
+          <div className="weights">
+            {weights.map(([title, n, desc]) => (
+              <div key={title}>
+                <b>{n}%</b>
+                <h3>{title}</h3>
+                <p>{desc}</p>
+              </div>
             ))}
           </div>
         </section>
-
-        {/* Features */}
-        <section className="grid gap-6 md:grid-cols-3">
-          <Card className="space-y-2">
-            <ShieldCheck className="h-6 w-6 text-emerald-600" />
-            <h3 className="font-semibold">Transparent Suspicious-Pattern Signals</h3>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              Flags repeated promotional templates, duplicate clusters, review bursts, and
-              rating-text contradictions without unverified accusations.
-            </p>
-          </Card>
-          <Card className="space-y-2">
-            <Scale className="h-6 w-6 text-sky-600" />
-            <h3 className="font-semibold">Evidence-Backed Product Comparison</h3>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              Compare compatible products side by side across Truth Score, evidence confidence,
-              aspect scores, and recurring complaints.
-            </p>
-          </Card>
-          <Card className="space-y-2">
-            <Database className="h-6 w-6 text-amber-600" />
-            <h3 className="font-semibold">ProductTruth Data Lab</h3>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              Explore sample datasets without API keys or run quota-controlled Stagehand browser
-              collection with full provenance exports.
-            </p>
-          </Card>
-        </section>
-
-        {/* FAQ & CTA */}
-        <section className="grid gap-8 md:grid-cols-2">
-          <div className="space-y-4">
-            <h2 className="text-2xl font-bold">Frequently Asked Questions</h2>
-            <div className="space-y-3 text-sm">
-              <div>
-                <h3 className="font-semibold">
-                  Does ProductTruth AI invent or summarize unverified claims?
-                </h3>
-                <p className="text-slate-600 dark:text-slate-400">
-                  No. Every insight and assistant answer cites persisted review IDs, and products
-                  with fewer than 10 qualified reviews are marked ineligible rather than scored.
-                </p>
-              </div>
-              <div>
-                <h3 className="font-semibold">
-                  Can I test the platform without external AI or cloud browser keys?
-                </h3>
-                <p className="text-slate-600 dark:text-slate-400">
-                  Yes. Sample Mode in both the Analyzer and Data Lab runs the complete
-                  normalization, quality, intelligence, and scoring pipeline on labeled fixture
-                  datasets, and Stagehand supports local Chromium execution.
-                </p>
-              </div>
-            </div>
+        <section className="explain" id="features">
+          <h2>Explore the evidence</h2>
+          <div className="features">
+            {[
+              [
+                ShieldCheck,
+                'Review signals',
+                'Spot duplicate reviews, unusual bursts and mismatches between text and ratings.',
+                '/analyze',
+              ],
+              [
+                Scale,
+                'Product comparison',
+                'Compare scores, recurring complaints and buyer confidence side by side.',
+                '/compare',
+              ],
+              [
+                Database,
+                'Data Lab',
+                'Explore sample datasets or collect and export review evidence.',
+                '/data-lab',
+              ],
+            ].map(([Icon, title, desc, path]) => {
+              const I = Icon as typeof Scale;
+              return (
+                <Link key={String(title)} href={String(path)}>
+                  <I />
+                  <h3>
+                    {String(title)} <ArrowRight size={17} />
+                  </h3>
+                  <p>{String(desc)}</p>
+                </Link>
+              );
+            })}
           </div>
-
-          <Card className="flex flex-col justify-between space-y-4 bg-slate-900 text-white dark:bg-slate-800">
-            <div className="space-y-2">
-              <div className="flex items-center gap-2 text-sky-400">
-                <Sparkles className="h-4 w-4" />
-                <span className="text-xs font-semibold uppercase">
-                  Ready to Inspect Real Evidence
-                </span>
-              </div>
-              <h2 className="text-2xl font-bold">Create your ProductTruth AI account</h2>
-              <p className="text-sm text-slate-300">
-                Run sample analyses immediately or configure Stagehand browser scraping &amp; AI
-                providers for production intelligence.
-              </p>
-            </div>
-            <div className="flex items-center gap-3">
-              <Link href="/signup">
-                <Button className="bg-sky-500 text-slate-950 hover:bg-sky-400">
-                  Create Free Account
-                </Button>
-              </Link>
-              <span className="flex items-center gap-1 text-xs text-slate-300">
-                <CheckCircle2 className="h-4 w-4 text-emerald-400" /> No credit card required
-              </span>
-            </div>
-          </Card>
+        </section>
+        <section className="explain" id="faq">
+          <h2>Frequently asked questions</h2>
+          {faq.map(([q, a]) => (
+            <details key={q}>
+              <summary>
+                {q}
+                <ChevronDown size={18} />
+              </summary>
+              <p>{a}</p>
+            </details>
+          ))}
         </section>
       </main>
+      <footer>
+        ProductTruth AI <a href="#analyzer">Back to analyzer ↑</a>
+      </footer>
     </div>
   );
 }

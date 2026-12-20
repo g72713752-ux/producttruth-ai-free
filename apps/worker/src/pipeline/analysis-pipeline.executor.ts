@@ -12,7 +12,7 @@ import {
 import {
   hasFallbackAIConfig,
   hasLiveAIConfig,
-  hasLiveStagehandConfig,
+  hasLiveBrowserConfig,
   type AppConfig,
 } from '@producttruth/config';
 import type {
@@ -46,7 +46,7 @@ import {
   type ScrapingProvider,
 } from '@producttruth/scraping-contracts';
 import type { AnalysisMode, JobStatus, Marketplace } from '@producttruth/shared-contracts';
-import type { StagehandModuleContext } from '../stagehand/stagehand.module.js';
+import type { WorkerBrowserModuleContext } from '../browser/browser.module.js';
 import {
   assertValidJobTransition,
   isRecoverableMidFlightStatus,
@@ -169,8 +169,8 @@ export interface ExecuteAnalysisPipelineParams {
   backend: IPipelineExecutionBackend;
   config: AppConfig;
   logger: StructuredLogger;
-  getStagehandModule: () => Promise<StagehandModuleContext>;
-  hasStagehandFixtureOverride?: boolean;
+  getBrowserModule: () => Promise<WorkerBrowserModuleContext>;
+  hasBrowserFixtureOverride?: boolean;
   attempt?: number;
   maxAttempts?: number;
   metrics?: ObservabilityMetricsRegistry;
@@ -280,22 +280,27 @@ export async function executeAnalysisPipeline(
       }
       if (mode === 'byok') {
         throw new Error(
-          'BYOK mode is retired; live scraping uses server-managed Stagehand browser execution.',
+          'BYOK mode is retired; live scraping uses server-managed Hermes browser execution.',
         );
       }
-      if (hasLiveStagehandConfig(config) || params.hasStagehandFixtureOverride) {
-        return (await params.getStagehandModule()).provider;
+      if (hasLiveBrowserConfig(config) || params.hasBrowserFixtureOverride) {
+        return (await params.getBrowserModule()).provider;
+      }
+      if (config.NODE_ENV !== 'test') {
+        throw new Error(
+          'Live browser collection requires SCRAPING_PROVIDER=browser and BROWSER_ENABLED=true; refusing silent fallback to 22-review sample fixtures.',
+        );
       }
       return new FixtureScrapingProvider(resolveFixturesDir());
     };
 
     const scrapingProvider = await resolveScrapingProvider(job.mode as AnalysisMode);
+    const adminBrowserVis = backend.getAdminBrowserVisibility
+      ? await backend.getAdminBrowserVisibility(job.user_id, jobId)
+      : { isAdmin: false, showVisibleWindow: false };
     const effectiveMaxReviews =
-      scrapingProvider.name === 'stagehand'
-        ? Math.max(
-            1,
-            Math.min(job.requested_review_limit, config.STAGEHAND_MAX_REVIEWS_PER_PRODUCT),
-          )
+      scrapingProvider.name === 'hermes-browser'
+        ? Math.max(1, Math.min(job.requested_review_limit, config.BROWSER_MAX_REVIEWS_PER_PRODUCT))
         : job.requested_review_limit;
     const scrapeStartedAt = Date.now();
     const run = await scrapingProvider.start({
@@ -305,15 +310,27 @@ export async function executeAnalysisPipeline(
       canonicalUrl: listing.canonical_url,
       maxReviews: effectiveMaxReviews,
       idempotencyKey: job.idempotency_key,
+      ...(scrapingProvider.name === 'hermes-browser'
+        ? {
+            headlessOverride:
+              adminBrowserVis.isAdmin &&
+              adminBrowserVis.showVisibleWindow &&
+              config.NODE_ENV !== 'test'
+                ? false
+                : config.BROWSER_HEADLESS,
+            captureScreenshots: adminBrowserVis.isAdmin && config.NODE_ENV !== 'test',
+            metadata: { analysisJobId: jobId },
+          }
+        : {}),
     });
 
     const scrapingJobId = backend.newId();
     const now = new Date().toISOString();
-    const stagehandMod =
-      scrapingProvider.name === 'stagehand' ? await params.getStagehandModule() : null;
-    const stagehandDetails = stagehandMod?.provider.getRunDetails(run.runId);
-    if (stagehandMod) {
-      metrics.setActiveBrowserSessions(stagehandMod.resourceManager.activeCount);
+    const browserMod =
+      scrapingProvider.name === 'hermes-browser' ? await params.getBrowserModule() : null;
+    const browserDetails = browserMod?.provider.getRunDetails(run.runId);
+    if (browserMod) {
+      metrics.setActiveBrowserSessions(browserMod.resourceManager.activeCount);
     }
 
     const scrapingJobRow: ScrapingJobRow = {
@@ -326,12 +343,11 @@ export async function executeAnalysisPipeline(
       status: run.status,
       requested_limit: job.requested_review_limit,
       idempotency_key: `${job.idempotency_key}:scrape`,
-      browser_provider:
-        scrapingProvider.name === 'stagehand' ? config.STAGEHAND_BROWSER_PROVIDER : null,
-      current_page_number: stagehandDetails?.checkpoints.length ?? 0,
-      failed_review_count: stagehandDetails?.invalidRecords.length ?? 0,
-      blocked_reason: stagehandDetails?.blockedReason ?? null,
-      stagehand_version: scrapingProvider.name === 'stagehand' ? '4.5.0' : null,
+      browser_provider: scrapingProvider.name === 'hermes-browser' ? config.BROWSER_PROVIDER : null,
+      current_page_number: browserDetails?.checkpoints.length ?? 0,
+      failed_review_count: browserDetails?.invalidRecords.length ?? 0,
+      blocked_reason: browserDetails?.blockedReason ?? null,
+      stagehand_version: scrapingProvider.name === 'hermes-browser' ? 'hermes-cdp-1.0.0' : null,
       created_at: now,
       updated_at: now,
     };
@@ -347,28 +363,28 @@ export async function executeAnalysisPipeline(
       started_at: run.startedAt,
       finished_at: run.status === 'SUCCEEDED' || run.status === 'FAILED' ? now : null,
       estimated_cost: run.estimatedCostUsd,
-      actual_cost: run.provider === 'fixture' || run.provider === 'stagehand' ? 0 : null,
+      actual_cost: run.provider === 'fixture' || run.provider === 'hermes-browser' ? 0 : null,
       currency: 'USD',
-      error_code: stagehandDetails?.status === 'BLOCKED' ? 'ACCESS_BLOCKED' : null,
-      error_message: stagehandDetails?.blockedReason ?? null,
+      error_code: browserDetails?.status === 'BLOCKED' ? 'ACCESS_BLOCKED' : null,
+      error_message: browserDetails?.blockedReason ?? null,
       created_at: now,
     };
     const browserSessionRowId = backend.newId();
-    const browserSessionRow: BrowserSessionRow | undefined = stagehandDetails
+    const browserSessionRow: BrowserSessionRow | undefined = browserDetails
       ? {
           id: browserSessionRowId,
           scraping_job_id: scrapingJobId,
-          browser_provider: config.STAGEHAND_BROWSER_PROVIDER,
+          browser_provider: config.BROWSER_PROVIDER,
           provider_session_id: null,
-          state: stagehandDetails.status === 'BLOCKED' ? 'FAILED' : 'CLOSED',
+          state: browserDetails.status === 'BLOCKED' ? 'FAILED' : 'CLOSED',
           started_at: run.startedAt,
           last_active_at: now,
           closed_at: now,
-          failure_reason: stagehandDetails.blockedReason ?? null,
+          failure_reason: browserDetails.blockedReason ?? null,
           created_at: now,
         }
       : undefined;
-    const browserRunRow: BrowserRunRow | undefined = stagehandDetails
+    const browserRunRow: BrowserRunRow | undefined = browserDetails
       ? {
           id: backend.newId(),
           scraping_job_id: scrapingJobId,
@@ -376,20 +392,20 @@ export async function executeAnalysisPipeline(
           marketplace: listing.marketplace,
           adapter_version: 'v1.0.0',
           extraction_version: 'v1.0.0',
-          status: stagehandDetails.status,
-          pages_processed: stagehandDetails.metrics.pagesProcessed,
-          reviews_extracted: stagehandDetails.metrics.reviewsExtracted,
-          reviews_validated: stagehandDetails.metrics.reviewsValidated,
-          browser_startup_ms: stagehandDetails.metrics.browserStartupMs,
-          navigation_ms: stagehandDetails.metrics.navigationMs,
-          extract_ms: stagehandDetails.metrics.extractMs,
-          observe_ms: stagehandDetails.metrics.observeMs,
-          model_tokens_total: stagehandDetails.metrics.modelTokensTotal,
-          blocked_reason: stagehandDetails.blockedReason ?? null,
+          status: browserDetails.status,
+          pages_processed: browserDetails.metrics.pagesProcessed,
+          reviews_extracted: browserDetails.metrics.reviewsExtracted,
+          reviews_validated: browserDetails.metrics.reviewsValidated,
+          browser_startup_ms: browserDetails.metrics.browserStartupMs,
+          navigation_ms: browserDetails.metrics.navigationMs,
+          extract_ms: browserDetails.metrics.extractMs,
+          observe_ms: browserDetails.metrics.observeMs,
+          model_tokens_total: browserDetails.metrics.modelTokensTotal,
+          blocked_reason: browserDetails.blockedReason ?? null,
           created_at: now,
         }
       : undefined;
-    const checkpointRows: ScrapingPageCheckpointRow[] = (stagehandDetails?.checkpoints ?? []).map(
+    const checkpointRows: ScrapingPageCheckpointRow[] = (browserDetails?.checkpoints ?? []).map(
       (cp) => ({
         id: backend.newId(),
         scraping_job_id: scrapingJobId,
@@ -430,7 +446,7 @@ export async function executeAnalysisPipeline(
 
     metrics.recordScrapingRun(
       Date.now() - scrapeStartedAt,
-      stagehandDetails?.status === 'BLOCKED'
+      browserDetails?.status === 'BLOCKED'
         ? 'BLOCKED'
         : finalStatus.status === 'SUCCEEDED'
           ? 'SUCCEEDED'
@@ -603,6 +619,8 @@ export async function executeAnalysisPipeline(
         rating: item.review.rating,
         ratingScale: item.review.ratingScale,
         reviewDate: item.review.reviewDate,
+        verifiedPurchase: item.review.verifiedPurchase ?? null,
+        helpfulVotes: item.review.helpfulVotes ?? null,
         qualityClassification: q.classification as
           | 'QUALIFIED'
           | 'LOW_INFORMATION'
@@ -629,6 +647,8 @@ export async function executeAnalysisPipeline(
       reviewAspects,
       suspiciousReport: suspicious,
       trendReport: trends,
+      reviews: intelligenceInputs,
+      sentiments,
     });
 
     const analysisIdByReview = new Map<string, string>();

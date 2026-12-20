@@ -1,7 +1,7 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiFetch, getStoredToken, setStoredToken } from './api-client';
+import { ApiClientError, apiFetch, getStoredToken, setStoredToken } from './api-client';
 
 export interface SessionUser {
   userId: string;
@@ -42,8 +42,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await apiFetch<{ user: SessionUser }>('/auth/me', { token: stored });
       setUser(res.user);
       setToken(stored);
-    } catch {
-      setStoredToken(null);
+    } catch (error) {
+      if (error instanceof ApiClientError && error.statusCode === 401) setStoredToken(null);
       setUser(null);
       setToken(null);
     } finally {
@@ -73,7 +73,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const login = useCallback(async (email: string, password: string) => {
-    const res = await apiFetch<{ user: SessionUser; accessToken: string }>('/auth/login', {
+    const res = await apiFetch<{ user: SessionUser; accessToken: string }>('/auth/local/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     });
@@ -83,7 +83,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signup = useCallback(async (email: string, password: string, fullName?: string) => {
-    const res = await apiFetch<{ user: SessionUser; accessToken: string }>('/auth/signup', {
+    const res = await apiFetch<{ user: SessionUser; accessToken: string }>('/auth/local/signup', {
       method: 'POST',
       body: JSON.stringify({ email, password, fullName }),
     });

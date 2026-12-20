@@ -8,7 +8,7 @@ import {
   buildMem0Config,
   Mem0ScrapingService,
   OfficialMem0SdkClient,
-} from '../apps/worker/dist/stagehand/index.js';
+} from '../apps/worker/dist/browser/index.js';
 
 const requireFromApi = createRequire(resolve(process.cwd(), 'apps/api/package.json'));
 const { createClient } = requireFromApi('@supabase/supabase-js');
@@ -100,7 +100,7 @@ async function main() {
     MEM0_VECTOR_STORE: supabaseSchema.schemaReady ? 'supabase' : 'memory',
     MEM0_HISTORY_STORE: supabaseSchema.schemaReady ? 'supabase' : 'memory',
     MEM0_LLM_PROVIDER: 'tokenrouter',
-    MEM0_LLM_MODEL: process.env.AI_MODEL || 'deepseek/deepseek-v4.1-flash-1017-free',
+    MEM0_LLM_MODEL: process.env.AI_MODEL || 'deepseek/deepseek-v4.1-flash-1214-free',
     MEM0_LLM_BASE_URL: process.env.OPENAI_BASE_URL || 'https://api.tokenrouter.com/v1',
     MEM0_EMBEDDER_PROVIDER: 'fastembed',
     MEM0_EMBEDDER_MODEL: 'fast-bge-small-en-v1.5',
@@ -221,7 +221,7 @@ async function main() {
     commit: gitCommit,
     environment: appConfig.APP_ENV,
     mem0Version: 'mem0ai@3.3.1 (mem0ai/oss)',
-    browserProvider: 'local (Stagehand V4 Chromium)',
+    browserProvider: 'local (Hermes Chromium CDP)',
     llmProvider: `${rtConfig.llmProvider} (${rtConfig.llmModel})`,
     embedderProvider: `${rtConfig.embedderProvider} (${rtConfig.embedderModel}, ${rtConfig.embeddingDims}d)`,
     vectorStoreActive: rtConfig.vectorStore,

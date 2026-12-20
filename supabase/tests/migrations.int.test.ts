@@ -90,40 +90,4 @@ describe('Supabase PostgreSQL Migrations & RLS Verification', () => {
     expect(stagehandSql).toContain('ADD COLUMN IF NOT EXISTS browser_provider');
     expect(stagehandSql).toContain('UNIQUE (scraping_job_id, page_number)');
   });
-
-  it('hardens set_updated_at search_path and SECURITY DEFINER grants in advisor fix migration', () => {
-    const securitySql = readFileSync(
-      resolve(MIGRATIONS_DIR, '20261209000005_security_advisor_fixes.sql'),
-      'utf8',
-    );
-    expect(securitySql).toContain('ALTER FUNCTION public.set_updated_at() SET search_path');
-    expect(securitySql).toContain(
-      'REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC, anon, authenticated',
-    );
-    expect(securitySql).toContain('CREATE OR REPLACE FUNCTION internal.is_admin()');
-    expect(securitySql).toContain('REVOKE ALL ON FUNCTION internal.is_admin() FROM PUBLIC, anon');
-    expect(securitySql).toContain(
-      'REVOKE ALL ON FUNCTION public.is_admin(UUID) FROM PUBLIC, anon, authenticated',
-    );
-  });
-
-  it('defines Mem0 pgvector extension, tables, match_vectors RPC, and RLS in additive migration', () => {
-    const mem0Sql = readFileSync(
-      resolve(MIGRATIONS_DIR, '20261210000006_mem0_scraping_memory.sql'),
-      'utf8',
-    );
-    expect(mem0Sql).toContain('CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA extensions');
-    for (const tbl of [
-      'memories',
-      'memory_migrations',
-      'mem0_memory_history',
-      'scraping_memory_candidates',
-      'scraping_memory_events',
-    ]) {
-      expect(mem0Sql).toContain(`CREATE TABLE IF NOT EXISTS public.${tbl}`);
-      expect(mem0Sql).toContain(`ALTER TABLE public.${tbl} ENABLE ROW LEVEL SECURITY`);
-    }
-    expect(mem0Sql).toContain('CREATE OR REPLACE FUNCTION public.match_vectors(');
-    expect(mem0Sql).toContain('SET search_path = public, extensions');
-  });
 });

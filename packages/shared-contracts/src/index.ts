@@ -64,7 +64,6 @@ export const QUEUE_NAMES = {
   PRODUCT_SCORING: 'product-scoring',
   REPORT_GENERATION: 'report-generation',
   DATA_EXPORT: 'data-export',
-  SCRAPING_MEMORY_UPDATE: 'scraping-memory-update',
 } as const;
 
 export type QueueName = (typeof QUEUE_NAMES)[keyof typeof QUEUE_NAMES];

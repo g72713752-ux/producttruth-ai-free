@@ -21,16 +21,29 @@ export default function AnalyzePage() {
   const [resolved, setResolved] = useState<ResolvedInfo | null>(null);
   const [resolveError, setResolveError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [live, setLive] = useState<boolean | null>(null);
+  useEffect(() => {
+    apiFetch<{ stagehandConfigured: boolean }>('/health')
+      .then((r) => setLive(r.stagehandConfigured))
+      .catch(() => setLive(false));
+  }, []);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const paramUrl = new URLSearchParams(window.location.search).get('url');
-      if (paramUrl) setUrl(paramUrl);
+      if (paramUrl) {
+        setUrl(paramUrl);
+        setMode('standard');
+        setReviewLimit(20);
+      }
     }
   }, []);
 
   useEffect(() => {
+    setResolved(null);
+    setResolveError(null);
+    let active = true;
     const timer = setTimeout(() => {
       if (!url.trim()) return;
       apiFetch<ResolvedInfo>('/marketplaces/resolve', {
@@ -38,15 +51,20 @@ export default function AnalyzePage() {
         body: JSON.stringify({ url }),
       })
         .then((res) => {
+          if (!active) return;
           setResolved(res);
           setResolveError(null);
         })
         .catch((err) => {
+          if (!active) return;
           setResolved(null);
           setResolveError(err instanceof Error ? err.message : 'Invalid marketplace URL');
         });
     }, 300);
-    return () => clearTimeout(timer);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [url]);
 
   async function handleStart(e: React.FormEvent) {
@@ -145,7 +163,11 @@ export default function AnalyzePage() {
               <button
                 type="button"
                 className="text-sky-600 hover:underline"
-                onClick={() => setUrl('https://www.amazon.in/dp/B09XS7JWHH')}
+                onClick={() => {
+                  setMode('sample');
+                  setReviewLimit(22);
+                  setUrl('https://www.amazon.in/dp/B09XS7JWHH');
+                }}
               >
                 Amazon Sample (Headphones)
               </button>
@@ -153,23 +175,41 @@ export default function AnalyzePage() {
               <button
                 type="button"
                 className="text-sky-600 hover:underline"
-                onClick={() =>
+                onClick={() => {
+                  setMode('sample');
+                  setReviewLimit(22);
                   setUrl(
                     'https://www.flipkart.com/sample-phone/p/itm6ac6485515ae4?pid=MOBGTAGPTB3VS24W',
-                  )
-                }
+                  );
+                }}
               >
                 Flipkart Sample (5G Phone)
               </button>
             </div>
 
+            {mode === 'standard' && live === false && (
+              <p role="status" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
+                Live collection is not configured on this server. Choose a sample above to explore a
+                report using demonstration reviews instead.
+              </p>
+            )}
+            {mode === 'sample' && (
+              <p className="text-sm text-slate-500">
+                Sample mode uses synthetic reviews for headphones or a phone, not live reviews from
+                the link.
+              </p>
+            )}
             {submitError && (
               <div className="rounded-lg bg-red-50 p-3 text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300">
                 {submitError}
               </div>
             )}
 
-            <Button type="submit" className="w-full" disabled={submitting || !resolved}>
+            <Button
+              type="submit"
+              className="w-full"
+              disabled={submitting || !resolved || (mode === 'standard' && !live)}
+            >
               {submitting ? 'Starting Pipeline...' : 'Start ProductTruth Analysis'}
             </Button>
           </form>

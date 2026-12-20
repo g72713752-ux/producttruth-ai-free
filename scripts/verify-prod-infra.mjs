@@ -451,13 +451,13 @@ async function checkFullPipelineLive(config) {
   const prevEnv = { ...process.env };
   process.env.PERSISTENCE_MODE = 'supabase';
   process.env.QUEUE_MODE = 'bullmq';
-  process.env.SCRAPING_PROVIDER = 'stagehand';
-  process.env.STAGEHAND_ENABLED = 'true';
-  process.env.STAGEHAND_BROWSER_PROVIDER = 'local';
-  process.env.STAGEHAND_HEADLESS = 'true';
+  process.env.SCRAPING_PROVIDER = 'browser';
+  process.env.BROWSER_ENABLED = 'true';
+  process.env.BROWSER_PROVIDER = 'local';
+  process.env.BROWSER_HEADLESS = 'true';
   if (config.OPENAI_API_KEY) {
     process.env.AI_PROVIDER = 'tokenrouter';
-    process.env.AI_MODEL = config.AI_MODEL || 'deepseek/deepseek-v4.1-flash-1017-free';
+    process.env.AI_MODEL = config.AI_MODEL || 'deepseek/deepseek-v4.1-flash-1214-free';
   }
 
   const { DataStoreService } = requireFromApi(
@@ -614,8 +614,8 @@ async function checkFullPipelineLive(config) {
       });
     }
 
-    const stagehandMod = await runner.getStagehandModule();
-    report.activeBrowsersAfter = stagehandMod.resourceManager.activeCount;
+    const browserMod = await runner.getBrowserModule();
+    report.activeBrowsersAfter = browserMod.resourceManager.activeCount;
     report.status =
       report.runs.every((r) => r.status === 'COMPLETED' || r.status === 'PARTIAL') &&
       report.activeBrowsersAfter === 0
@@ -692,7 +692,7 @@ const mdLines = [
   `- Worker Crash (\`SIGKILL\`) & Stalled Recovery: \`${redisResult.workerRestartAndStalledRecovery}\``,
   `- Graceful Shutdown: \`${redisResult.gracefulShutdown}\``,
   '',
-  '## 3. End-to-End Pipeline (Stagehand -> DeepSeek -> Supabase -> BullMQ)',
+  '## 3. End-to-End Pipeline (Hermes Browser -> DeepSeek -> Supabase -> BullMQ)',
   `- Status: **${fullPipelineResult.status}**`,
   ...(fullPipelineResult.reason ? [`- Reason: ${fullPipelineResult.reason}`] : []),
   ...fullPipelineResult.runs.map(

@@ -33,7 +33,7 @@ interface EnrichedReview {
 }
 
 export default function ProductReviewsPage() {
-  const params = useParams<{ productId: string }>();
+  const params = useParams<{ productId: string }>()!;
   const [search, setSearch] = useState('');
   const [sentiment, setSentiment] = useState('');
   const [rating, setRating] = useState('');

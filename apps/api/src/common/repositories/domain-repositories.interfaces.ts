@@ -275,7 +275,7 @@ export interface IAdminRepository {
     browserSessions: Array<{
       id: string;
       scrapingJobId: string;
-      browserProvider: 'local' | 'browserbase';
+      browserProvider: BrowserSessionRow['browser_provider'];
       state: BrowserSessionRow['state'];
       startedAt: string;
       lastActiveAt: string;
@@ -308,6 +308,7 @@ export interface IAdminRepository {
     adminUserId: string,
     patch: {
       dailyGlobalBudgetUsd?: number;
+      adminVisibleBrowserWindow?: boolean;
       providerUpdates?: Array<{
         providerType: 'scraping' | 'ai';
         providerName: string;

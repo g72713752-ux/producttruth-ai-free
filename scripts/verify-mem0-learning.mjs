@@ -6,10 +6,10 @@ import { loadConfig } from '../packages/config/dist/index.js';
 import { ObservabilityMetricsRegistry } from '../packages/logger/dist/index.js';
 import {
   computeMemoryFingerprint,
-  createStagehandModule,
+  createWorkerBrowserModule,
   OfficialMem0SdkClient,
   buildMem0Config,
-} from '../apps/worker/dist/stagehand/index.js';
+} from '../apps/worker/dist/browser/index.js';
 
 const ROOT = process.cwd();
 const OUT_DIR = resolve(ROOT, 'artifacts/mem0-learning');
@@ -68,12 +68,12 @@ async function main() {
   try {
     const appConfig = loadConfig({
       ...process.env,
-      SCRAPING_PROVIDER: 'stagehand',
-      STAGEHAND_ENABLED: 'true',
-      STAGEHAND_BROWSER_PROVIDER: 'local',
-      STAGEHAND_HEADLESS: 'true',
-      STAGEHAND_BROWSER_MAX_CONCURRENCY: '1',
-      STAGEHAND_MODEL_API_KEY: '', // Isolate DOM + Mem0 learning benefit without paid AI fallback
+      SCRAPING_PROVIDER: 'browser',
+      BROWSER_ENABLED: 'true',
+      BROWSER_PROVIDER: 'local',
+      BROWSER_HEADLESS: 'true',
+      BROWSER_MAX_CONCURRENCY: '1',
+      BROWSER_MODEL_API_KEY: '', // Isolate DOM + Mem0 learning benefit without paid AI fallback
       MEM0_ENABLED: 'true',
       MEM0_MODE: 'oss',
       MEM0_VECTOR_STORE: 'memory',
@@ -87,7 +87,7 @@ async function main() {
     });
 
     const sdkClient = new OfficialMem0SdkClient(buildMem0Config(appConfig));
-    const module = createStagehandModule(appConfig, {
+    const module = createWorkerBrowserModule(appConfig, {
       allowedFixtureOrigin: origin,
       customMem0Client: sdkClient,
     });
@@ -177,7 +177,7 @@ async function main() {
       commit: gitCommit,
       status: passed ? 'PASSED' : 'FAILED',
       mem0Implementation: 'mem0ai@3.3.1 OSS + FastEmbed (fast-bge-small-en-v1.5)',
-      browserProvider: 'local (Stagehand V4 Chromium)',
+      browserProvider: 'local (Hermes Chromium CDP)',
       continuousLearningScenario: {
         baselineWithoutMemory: {
           runStatus: run1.status,

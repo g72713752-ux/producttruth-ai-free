@@ -19,3 +19,5 @@ supabase/.branches
 supabase/.temp
 .DS_Store
 Thumbs.db
+
+/next-env.d.ts

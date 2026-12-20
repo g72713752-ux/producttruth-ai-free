@@ -321,18 +321,5 @@ describe('ProductTruth AI API Integration Suite', () => {
       .expect(200);
     expect(browserHealthRes.body.healthy).toBe(true);
     expect(browserHealthRes.body.browserProvider).toBe('local');
-
-    const metricsRes = await request(http).get('/api/v1/health/metrics').expect(200);
-    expect(metricsRes.body.status).toBe('ok');
-    expect(metricsRes.body.metrics.service).toBe('api');
-    expect(typeof metricsRes.body.metrics.activeBrowserSessions).toBe('number');
-    expect(metricsRes.body.metrics.aiErrors).toBeTruthy();
-
-    const mem0AdminRes = await request(http)
-      .get('/api/v1/admin/mem0-observability')
-      .set('Authorization', `Bearer ${admin.accessToken}`)
-      .expect(200);
-    expect(typeof mem0AdminRes.body.enabled).toBe('boolean');
-    expect(mem0AdminRes.body.marketplaceStats).toBeTruthy();
   });
 });

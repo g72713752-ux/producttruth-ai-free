@@ -74,6 +74,30 @@ export class LocalPipelineExecutionBackend implements IPipelineExecutionBackend 
     return this.store.readLocalState().products.find((p) => p.id === productId) ?? null;
   }
 
+  async getAdminBrowserVisibility(
+    userId: string,
+    analysisJobId?: string,
+  ): Promise<{ isAdmin: boolean; showVisibleWindow: boolean }> {
+    const state = this.store.readLocalState();
+    const isAdmin = state.userRoles.some((r) => r.user_id === userId && r.role === 'admin');
+    if (!isAdmin) {
+      return { isAdmin: false, showVisibleWindow: false };
+    }
+    const jobOverride = analysisJobId
+      ? (state.systemSettings[`browser.job_override:${analysisJobId}`] as
+          { enabled?: boolean } | undefined)
+      : undefined;
+    if (jobOverride && typeof jobOverride.enabled === 'boolean') {
+      return { isAdmin: true, showVisibleWindow: jobOverride.enabled };
+    }
+    const globalSetting = state.systemSettings['browser.admin_visible_window'] as
+      { enabled?: boolean } | undefined;
+    return {
+      isAdmin: true,
+      showVisibleWindow: globalSetting?.enabled ?? true,
+    };
+  }
+
   async updateProductMetadata(
     productId: string,
     patch: Partial<Pick<ProductRow, 'name' | 'brand' | 'category' | 'updated_at'>>,
@@ -690,13 +714,14 @@ export function createLocalDomainRepositories(store: DataStoreService): DomainRe
       const failed = state.analysisJobs.filter((j) => j.status === 'FAILED').length;
       const partial = state.analysisJobs.filter((j) => j.status === 'PARTIAL').length;
       const totalReviews = state.reviews.length;
-      const qualified = state.reviewQualityChecks.filter(
-        (q: ReviewQualityCheckRow) => q.classification === 'QUALIFIED',
-      ).length;
-      const duplicates = state.reviewQualityChecks.filter(
-        (q) => q.classification === 'DUPLICATE',
-      ).length;
-      const suspicious = state.reviewQualityChecks.filter(
+      const latestCheckByReview = new Map<string, ReviewQualityCheckRow>();
+      for (const q of state.reviewQualityChecks) {
+        latestCheckByReview.set(q.review_id, q);
+      }
+      const uniqueChecks = Array.from(latestCheckByReview.values());
+      const qualified = uniqueChecks.filter((q) => q.classification === 'QUALIFIED').length;
+      const duplicates = uniqueChecks.filter((q) => q.classification === 'DUPLICATE').length;
+      const suspicious = uniqueChecks.filter(
         (q) => q.classification === 'SUSPICIOUS_PATTERN',
       ).length;
       const marketplaceDistribution = {
@@ -855,6 +880,11 @@ export function createLocalDomainRepositories(store: DataStoreService): DomainRe
         if (patch.dailyGlobalBudgetUsd !== undefined) {
           s.systemSettings['scraping.daily_global_budget_usd'] = {
             limit: patch.dailyGlobalBudgetUsd,
+          };
+        }
+        if (patch.adminVisibleBrowserWindow !== undefined) {
+          s.systemSettings['browser.admin_visible_window'] = {
+            enabled: patch.adminVisibleBrowserWindow,
           };
         }
         if (patch.providerUpdates) {

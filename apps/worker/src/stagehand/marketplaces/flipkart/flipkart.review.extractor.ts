@@ -90,12 +90,9 @@ export class FlipkartReviewExtractor {
               .map((l) => l.trim())
               .filter(Boolean);
             const hasRating = lines.some((l) => /^[1-5](?:\.\d)?$/.test(l));
-            const hasStructuredReview =
-              hasRating ||
-              lines.some((l) => l.startsWith('Review for:') || /^Helpful for \d+/i.test(l));
-            if (hasStructuredReview && lines.length >= 4 && lines.length <= 22) {
+            if (hasRating && lines.length >= 4 && lines.length <= 22) {
               cardEl = cur;
-              if (hasRating) break;
+              break;
             }
             cur = cur.parentElement;
           }

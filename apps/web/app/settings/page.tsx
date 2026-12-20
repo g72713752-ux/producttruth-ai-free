@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
@@ -14,22 +14,51 @@ export default function SettingsPage() {
   const [defaultMarketplace, setDefaultMarketplace] = useState<'amazon' | 'flipkart'>('amazon');
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
 
+  const [issue, setIssue] = useState('');
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    apiFetch<{
+      profile: { full_name: string | null; default_marketplace: 'amazon' | 'flipkart' } | null;
+    }>('/auth/me')
+      .then(({ profile }) => {
+        if (active && profile) {
+          setFullName(profile.full_name ?? '');
+          setDefaultMarketplace(profile.default_marketplace ?? 'amazon');
+        }
+      })
+      .catch(() => setIssue('Could not load your profile. Please refresh.'));
+    return () => {
+      active = false;
+    };
+  }, [user]);
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    await apiFetch('/users/me', {
-      method: 'PATCH',
-      body: JSON.stringify({
-        fullName: fullName || undefined,
-        defaultMarketplace,
-      }),
-    });
-    setSavedMsg('Profile settings saved.');
+    setIssue('');
+    setSavedMsg(null);
+    try {
+      await apiFetch('/users/me', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          fullName: fullName || undefined,
+          defaultMarketplace,
+        }),
+      });
+      setSavedMsg('Profile settings saved.');
+    } catch (err) {
+      setIssue(err instanceof Error ? err.message : 'Save failed.');
+    }
   }
 
   async function handleDelete() {
-    await apiFetch('/users/me', { method: 'DELETE' });
-    logout();
-    router.push('/');
+    if (!confirm('Permanently delete your account and private data?')) return;
+    try {
+      await apiFetch('/users/me', { method: 'DELETE' });
+      logout();
+      router.push('/');
+    } catch {
+      setIssue('Could not delete the account. Please try again.');
+    }
   }
 
   return (
@@ -37,6 +66,11 @@ export default function SettingsPage() {
       <div className="mx-auto max-w-2xl space-y-6">
         <h1 className="text-2xl font-bold">Account Settings</h1>
 
+        {issue && (
+          <p className="text-red-600" role="alert">
+            {issue}
+          </p>
+        )}
         <Card className="space-y-4">
           <div className="text-sm">
             Signed in as <strong>{user?.email}</strong> ({user?.role})

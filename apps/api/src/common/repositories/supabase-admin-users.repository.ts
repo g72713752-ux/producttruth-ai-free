@@ -118,12 +118,12 @@ export class SupabaseAdminUsersRepository
       },
       {
         provider_type: 'scraping' as const,
-        provider_name: 'stagehand',
-        enabled: this.config.SCRAPING_PROVIDER === 'stagehand',
+        provider_name: 'hermes-browser',
+        enabled: this.config.SCRAPING_PROVIDER === 'browser',
         config_json: {
-          browserProvider: this.config.STAGEHAND_BROWSER_PROVIDER,
-          headless: this.config.STAGEHAND_HEADLESS,
-          maxConcurrency: this.config.STAGEHAND_BROWSER_MAX_CONCURRENCY,
+          browserProvider: this.config.BROWSER_PROVIDER,
+          headless: this.config.BROWSER_HEADLESS,
+          maxConcurrency: this.config.BROWSER_MAX_CONCURRENCY,
         },
         updated_at: new Date().toISOString(),
       },
@@ -446,6 +446,7 @@ export class SupabaseAdminUsersRepository
     adminUserId: string,
     patch: {
       dailyGlobalBudgetUsd?: number;
+      adminVisibleBrowserWindow?: boolean;
       providerUpdates?: Array<{
         providerType: 'scraping' | 'ai';
         providerName: string;
@@ -466,6 +467,20 @@ export class SupabaseAdminUsersRepository
         { onConflict: 'key' },
       );
       assertNoDbError('system_settings', 'upsert_budget', error);
+    }
+
+    if (patch.adminVisibleBrowserWindow !== undefined) {
+      const { error } = await this.client.from('system_settings').upsert(
+        {
+          key: 'browser.admin_visible_window',
+          value_json: { enabled: patch.adminVisibleBrowserWindow },
+          description: 'Show visible Chromium browser window for admin-initiated live scrapes',
+          updated_by: adminUserId,
+          updated_at: now,
+        },
+        { onConflict: 'key' },
+      );
+      assertNoDbError('system_settings', 'upsert_admin_browser_window', error);
     }
 
     if (patch.providerUpdates) {

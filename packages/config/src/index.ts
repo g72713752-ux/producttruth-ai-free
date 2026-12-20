@@ -40,18 +40,6 @@ function loadDotEnvIfPresent(): void {
   }
 }
 
-const envBoolean = (defaultVal: boolean) =>
-  z.preprocess((val) => {
-    if (typeof val === 'string') {
-      const normalized = val.trim().toLowerCase();
-      if (normalized === 'true' || normalized === '1' || normalized === 'yes') return true;
-      if (normalized === 'false' || normalized === '0' || normalized === 'no' || normalized === '')
-        return false;
-    }
-    if (typeof val === 'boolean') return val;
-    return defaultVal;
-  }, z.boolean());
-
 export const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   APP_ENV: z.enum(['local', 'staging', 'production']).default('local'),
@@ -70,8 +58,6 @@ export const EnvSchema = z.object({
   SUPABASE_JWT_SECRET: z.string().optional().default(''),
   DATABASE_URL: z.string().optional().default(''),
   REDIS_URL: z.string().default('redis://localhost:6379'),
-  UPSTASH_REDIS_REST_URL: z.string().optional().default(''),
-  UPSTASH_REDIS_REST_TOKEN: z.string().optional().default(''),
   SCRAPING_PROVIDER: z.enum(['fixture', 'stagehand']).default('fixture'),
   STAGEHAND_ENABLED: z.coerce.boolean().default(true),
   STAGEHAND_BROWSER_PROVIDER: z.enum(['local', 'browserbase']).default('local'),
@@ -100,36 +86,6 @@ export const EnvSchema = z.object({
   OPENAI_BASE_URL: z.string().default('https://api.tokenrouter.com/v1'),
   GEMINI_API_KEY: z.string().optional().default(''),
   AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(120000),
-  AI_MAX_RETRIES: z.coerce.number().int().min(0).max(5).default(2),
-  AI_RETRY_BASE_DELAY_MS: z.coerce.number().int().min(50).max(30000).default(1000),
-  AI_FALLBACK_PROVIDER: z.enum(['none', 'openai', 'tokenrouter', 'gemini']).default('none'),
-  AI_FALLBACK_MODEL: z.string().optional().default(''),
-  AI_FALLBACK_BASE_URL: z.string().optional().default(''),
-  AI_FALLBACK_API_KEY: z.string().optional().default(''),
-  MEM0_ENABLED: envBoolean(false),
-  MEM0_MODE: z.enum(['oss', 'disabled']).default('oss'),
-  MEM0_VECTOR_STORE: z.enum(['supabase', 'memory']).default('supabase'),
-  MEM0_HISTORY_STORE: z.enum(['supabase', 'memory', 'none']).default('supabase'),
-  MEM0_COLLECTION_NAME: z.string().default('memories'),
-  MEM0_LLM_PROVIDER: z.enum(['tokenrouter', 'openai', 'gemini']).default('tokenrouter'),
-  MEM0_LLM_MODEL: z.string().default('deepseek/deepseek-v4.1-flash-1017-free'),
-  MEM0_LLM_BASE_URL: z.string().default('https://api.tokenrouter.com/v1'),
-  MEM0_LLM_API_KEY: z.string().optional().default(''),
-  MEM0_EMBEDDER_PROVIDER: z.enum(['fastembed', 'openai', 'gemini']).default('fastembed'),
-  MEM0_EMBEDDER_MODEL: z.string().default('fast-bge-small-en-v1.5'),
-  MEM0_EMBEDDER_BASE_URL: z.string().optional().default(''),
-  MEM0_EMBEDDER_API_KEY: z.string().optional().default(''),
-  MEM0_EMBEDDING_DIMS: z.coerce.number().int().positive().default(384),
-  MEM0_SEARCH_LIMIT: z.coerce.number().int().min(1).max(20).default(5),
-  MEM0_SEARCH_TIMEOUT_MS: z.coerce.number().int().min(500).max(60000).default(5000),
-  MEM0_WRITE_TIMEOUT_MS: z.coerce.number().int().min(500).max(60000).default(15000),
-  MEM0_MAX_RETRIES: z.coerce.number().int().min(0).max(5).default(2),
-  MEM0_CIRCUIT_BREAKER_THRESHOLD: z.coerce.number().int().min(1).max(20).default(3),
-  MEM0_CIRCUIT_BREAKER_COOLDOWN_MS: z.coerce.number().int().min(1000).max(300000).default(60000),
-  MEM0_MEMORY_PROMOTION_ENABLED: envBoolean(false),
-  MEM0_MIN_PROMOTION_CONFIDENCE: z.coerce.number().min(0.1).max(1).default(0.75),
-  MEM0_MIN_SUCCESS_COUNT: z.coerce.number().int().min(1).max(20).default(2),
-  MEM0_REQUIRE_VERIFICATION: envBoolean(true),
   CREDENTIALS_ENCRYPTION_KEY: z.string().optional().default(''),
   DAILY_GLOBAL_SCRAPE_BUDGET_USD: z.coerce.number().nonnegative().default(10),
   DEFAULT_FREE_REVIEWS_PER_PRODUCT: z.coerce.number().int().positive().default(20),
@@ -161,10 +117,6 @@ export function hasLiveSupabaseConfig(config: AppConfig): boolean {
   );
 }
 
-export function hasLiveUpstashRedisConfig(config: AppConfig): boolean {
-  return Boolean(config.UPSTASH_REDIS_REST_URL && config.UPSTASH_REDIS_REST_TOKEN);
-}
-
 export function hasLiveStagehandConfig(config: AppConfig): boolean {
   if (!config.STAGEHAND_ENABLED || config.SCRAPING_PROVIDER !== 'stagehand') {
     return false;
@@ -183,45 +135,4 @@ export function hasLiveAIConfig(config: AppConfig): boolean {
     return Boolean(config.GEMINI_API_KEY);
   }
   return false;
-}
-
-export function hasFallbackAIConfig(config: AppConfig): boolean {
-  if (config.AI_FALLBACK_PROVIDER === 'openai' || config.AI_FALLBACK_PROVIDER === 'tokenrouter') {
-    return Boolean(config.AI_FALLBACK_API_KEY || config.OPENAI_API_KEY);
-  }
-  if (config.AI_FALLBACK_PROVIDER === 'gemini') {
-    return Boolean(config.AI_FALLBACK_API_KEY || config.GEMINI_API_KEY);
-  }
-  return false;
-}
-
-export function hasLiveMem0Config(config: AppConfig): boolean {
-  if (!config.MEM0_ENABLED || config.MEM0_MODE === 'disabled') {
-    return false;
-  }
-  const hasLlmKey =
-    config.MEM0_LLM_PROVIDER === 'gemini'
-      ? Boolean(config.MEM0_LLM_API_KEY || config.GEMINI_API_KEY)
-      : Boolean(config.MEM0_LLM_API_KEY || config.OPENAI_API_KEY);
-  if (!hasLlmKey) {
-    return false;
-  }
-  if (config.MEM0_VECTOR_STORE === 'supabase' && !hasLiveSupabaseConfig(config)) {
-    return false;
-  }
-  if (
-    config.MEM0_EMBEDDER_PROVIDER === 'openai' &&
-    !config.MEM0_EMBEDDER_API_KEY &&
-    !config.OPENAI_API_KEY
-  ) {
-    return false;
-  }
-  if (
-    config.MEM0_EMBEDDER_PROVIDER === 'gemini' &&
-    !config.MEM0_EMBEDDER_API_KEY &&
-    !config.GEMINI_API_KEY
-  ) {
-    return false;
-  }
-  return true;
 }

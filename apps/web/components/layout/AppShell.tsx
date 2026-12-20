@@ -41,7 +41,7 @@ export function AppShell({
   requireAdmin?: boolean;
 }) {
   const { user, loading, theme, toggleTheme, logout } = useAuth();
-  const pathname = usePathname();
+  const pathname = usePathname() ?? '';
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -95,10 +95,10 @@ export function AppShell({
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6">
           <div className="flex items-center gap-6">
             <Link href={user ? '/dashboard' : '/'} className="flex items-center gap-2 font-bold">
-              <BarChart3 className="h-5 w-5 text-sky-600" />
+              <img src="/mark.svg" alt="" width="28" />
               <span>ProductTruth AI</span>
             </Link>
-            <nav className="hidden items-center gap-1 md:flex" aria-label="Primary navigation">
+            <nav className="hidden items-center gap-1 xl:flex" aria-label="Primary navigation">
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
@@ -109,7 +109,7 @@ export function AppShell({
                     className={cn(
                       'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors',
                       active
-                        ? 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-white'
+                        ? 'bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-200'
                         : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800',
                     )}
                   >
@@ -141,7 +141,12 @@ export function AppShell({
             </Button>
             {user ? (
               <div className="hidden items-center gap-2 sm:flex">
-                <Badge tone={user.role === 'admin' ? 'warning' : 'info'}>{user.email}</Badge>
+                <Badge
+                  className="max-w-36 truncate block"
+                  tone={user.role === 'admin' ? 'warning' : 'info'}
+                >
+                  {user.email}
+                </Badge>
                 <Button
                   variant="ghost"
                   size="sm"
@@ -162,14 +167,14 @@ export function AppShell({
                   </Button>
                 </Link>
                 <Link href="/signup">
-                  <Button size="sm">Sign Up</Button>
+                  <Button size="sm">Get started</Button>
                 </Link>
               </div>
             )}
             <Button
               variant="ghost"
               size="sm"
-              className="md:hidden"
+              className="xl:hidden"
               onClick={() => setMobileOpen((o) => !o)}
               aria-label="Toggle menu"
             >
@@ -179,7 +184,7 @@ export function AppShell({
         </div>
 
         {mobileOpen && (
-          <div className="border-t border-slate-200 bg-white px-4 py-3 md:hidden dark:border-slate-800 dark:bg-slate-900">
+          <div className="border-t border-slate-200 bg-white px-4 py-3 xl:hidden dark:border-slate-800 dark:bg-slate-900">
             <div className="flex flex-col gap-1">
               {NAV_ITEMS.map((item) => (
                 <Link
@@ -191,6 +196,11 @@ export function AppShell({
                   {item.label}
                 </Link>
               ))}
+              {user?.role === 'admin' && (
+                <Link className="px-3 py-2 text-sm font-medium" href="/admin/overview">
+                  Admin
+                </Link>
+              )}
               {user && (
                 <button
                   type="button"

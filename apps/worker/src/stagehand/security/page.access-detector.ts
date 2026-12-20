@@ -139,8 +139,7 @@ export class PageAccessDetector {
       (httpStatus !== null && httpStatus >= 500) ||
       httpStatus === 404 ||
       lowerTitle.includes('page not found') ||
-      lowerBody.includes('looking for something?') ||
-      lowerBody.includes('just a quick repair needed')
+      lowerBody.includes('looking for something?')
     ) {
       return {
         pageType: 'ERROR_PAGE',
@@ -151,9 +150,6 @@ export class PageAccessDetector {
           ...(lowerTitle.includes('page not found') ? ['title="page not found"'] : []),
           ...(lowerBody.includes('looking for something?')
             ? ['body="looking for something?"']
-            : []),
-          ...(lowerBody.includes('just a quick repair needed')
-            ? ['body="just a quick repair needed"']
             : []),
         ],
         title: signals.title,

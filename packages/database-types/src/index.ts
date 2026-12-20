@@ -441,16 +441,6 @@ export type ApiCredentialRow = {
   created_at: string;
 };
 
-export type ProviderConfigRow = {
-  id: string;
-  provider_type: 'scraping' | 'ai';
-  provider_name: string;
-  enabled: boolean;
-  config_json: Json;
-  updated_by: string | null;
-  updated_at: string;
-};
-
 export type SystemSettingRow = {
   key: string;
   value_json: Json;
@@ -467,65 +457,6 @@ export type AuditLogRow = {
   target_id: string | null;
   details: Json;
   ip_address: string | null;
-  created_at: string;
-};
-
-export type MemoryRow = {
-  id: string;
-  embedding: number[] | string;
-  metadata: Json;
-  created_at: string;
-  updated_at: string;
-};
-
-export type ScrapingMemoryCandidateRow = {
-  id: string;
-  marketplace: 'amazon' | 'flipkart';
-  page_type: string;
-  memory_type:
-    'selector' | 'extraction_strategy' | 'failure' | 'recovery' | 'page_structure' | 'performance';
-  field_name: string | null;
-  selector: string | null;
-  strategy_name: string | null;
-  title: string;
-  description: string;
-  evidence_json: Json;
-  source_run_id: string;
-  confidence: number;
-  verification_status: 'UNVERIFIED' | 'CANDIDATE' | 'TESTED' | 'VERIFIED' | 'ACTIVE' | 'REJECTED';
-  success_count: number;
-  failure_count: number;
-  mem0_memory_id: string | null;
-  fingerprint: string;
-  rejected_reason: string | null;
-  last_verified_at: string | null;
-  promoted_at: string | null;
-  created_at: string;
-  updated_at: string;
-};
-
-export type ScrapingMemoryEventRow = {
-  id: string;
-  candidate_id: string | null;
-  mem0_memory_id: string | null;
-  marketplace: string;
-  page_type: string | null;
-  event_type:
-    | 'SEARCH'
-    | 'ADD'
-    | 'UPDATE'
-    | 'DELETE'
-    | 'CANDIDATE_CREATED'
-    | 'VERIFIED'
-    | 'PROMOTED'
-    | 'REJECTED'
-    | 'OUTCOME_RECORDED'
-    | 'CIRCUIT_OPEN'
-    | 'FAILURE';
-  source_run_id: string | null;
-  latency_ms: number;
-  success: boolean;
-  details_json: Json;
   created_at: string;
 };
 
@@ -562,12 +493,8 @@ export type Database = {
       data_lab_usage: TableDef<DataLabUsageRow>;
       usage_ledger: TableDef<UsageLedgerRow>;
       api_credentials: TableDef<ApiCredentialRow>;
-      provider_configs: TableDef<ProviderConfigRow>;
       system_settings: TableDef<SystemSettingRow>;
       audit_logs: TableDef<AuditLogRow>;
-      memories: TableDef<MemoryRow>;
-      scraping_memory_candidates: TableDef<ScrapingMemoryCandidateRow>;
-      scraping_memory_events: TableDef<ScrapingMemoryEventRow>;
     };
     Views: Record<string, never>;
     Functions: {

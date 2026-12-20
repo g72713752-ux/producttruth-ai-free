@@ -24,11 +24,11 @@ export class SupabasePersistenceRepository extends SupabasePipelineBackend {
         DEFAULT_FREE_CONCURRENT_JOBS: 1,
         DEFAULT_FREE_DAILY_REVIEWS: 40,
         SCRAPING_PROVIDER: 'fixture',
-        STAGEHAND_BROWSER_PROVIDER: 'local',
-        STAGEHAND_HEADLESS: true,
-        STAGEHAND_BROWSER_MAX_CONCURRENCY: 1,
+        BROWSER_PROVIDER: 'local',
+        BROWSER_HEADLESS: true,
+        BROWSER_MAX_CONCURRENCY: 1,
         AI_PROVIDER: 'mock',
-        AI_MODEL: 'deepseek/deepseek-v4.1-flash-1017-free',
+        AI_MODEL: 'deepseek/deepseek-v4.1-flash-1214-free',
         OPENAI_BASE_URL: 'https://api.tokenrouter.com/v1',
       } as AppConfig);
     const adminUsers = new SupabaseAdminUsersRepository(client, resolvedConfig, this);

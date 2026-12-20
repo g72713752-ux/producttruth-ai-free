@@ -14,7 +14,7 @@ import {
   executeAnalysisPipeline,
   SupabasePipelineBackend,
 } from '../apps/worker/dist/pipeline/index.js';
-import { createStagehandModule } from '../apps/worker/dist/stagehand/index.js';
+import { createWorkerBrowserModule } from '../apps/worker/dist/browser/index.js';
 
 const requireFromApi = createRequire(resolve(process.cwd(), 'apps/api/package.json'));
 const requireFromWeb = createRequire(resolve(process.cwd(), 'apps/web/package.json'));
@@ -180,7 +180,7 @@ async function main() {
         providerId: 'tokenrouter',
         apiKey,
         baseUrl: process.env.OPENAI_BASE_URL ?? 'https://api.tokenrouter.com/v1',
-        model: process.env.AI_MODEL ?? 'deepseek/deepseek-v4.1-flash-1017-free',
+        model: process.env.AI_MODEL ?? 'deepseek/deepseek-v4.1-flash-1214-free',
         timeoutMs: 25000,
       });
       const probePipeline = new ProductIntelligencePipeline(aiProbe);
@@ -243,10 +243,10 @@ async function main() {
       QUEUE_MODE: 'bullmq',
       WORKER_HEALTH_PORT: '4101',
       WORKER_CONCURRENCY: '2',
-      SCRAPING_PROVIDER: 'stagehand',
-      STAGEHAND_ENABLED: 'true',
-      STAGEHAND_BROWSER_PROVIDER: 'local',
-      STAGEHAND_MAX_REVIEWS_PER_PRODUCT: '5',
+      SCRAPING_PROVIDER: 'browser',
+      BROWSER_ENABLED: 'true',
+      BROWSER_PROVIDER: 'local',
+      BROWSER_MAX_REVIEWS_PER_PRODUCT: '5',
       AI_PROVIDER: resolvedAiProvider,
       AI_REQUEST_TIMEOUT_MS: '90000',
     });
@@ -255,10 +255,10 @@ async function main() {
       QUEUE_MODE: 'bullmq',
       WORKER_HEALTH_PORT: '4102',
       WORKER_CONCURRENCY: '2',
-      SCRAPING_PROVIDER: 'stagehand',
-      STAGEHAND_ENABLED: 'true',
-      STAGEHAND_BROWSER_PROVIDER: 'local',
-      STAGEHAND_MAX_REVIEWS_PER_PRODUCT: '5',
+      SCRAPING_PROVIDER: 'browser',
+      BROWSER_ENABLED: 'true',
+      BROWSER_PROVIDER: 'local',
+      BROWSER_MAX_REVIEWS_PER_PRODUCT: '5',
       AI_PROVIDER: resolvedAiProvider,
       AI_REQUEST_TIMEOUT_MS: '90000',
     });
@@ -267,10 +267,10 @@ async function main() {
       QUEUE_MODE: 'bullmq',
       API_PORT: '4000',
       API_CORS_ORIGINS: 'http://127.0.0.1:3000,http://localhost:3000',
-      SCRAPING_PROVIDER: 'stagehand',
-      STAGEHAND_ENABLED: 'true',
-      STAGEHAND_BROWSER_PROVIDER: 'local',
-      STAGEHAND_MAX_REVIEWS_PER_PRODUCT: '5',
+      SCRAPING_PROVIDER: 'browser',
+      BROWSER_ENABLED: 'true',
+      BROWSER_PROVIDER: 'local',
+      BROWSER_MAX_REVIEWS_PER_PRODUCT: '5',
       AI_PROVIDER: resolvedAiProvider,
       AI_REQUEST_TIMEOUT_MS: '90000',
       DEFAULT_FREE_PRODUCTS_PER_DAY: '20',
@@ -494,7 +494,7 @@ async function main() {
       connection: { url: REDIS_URL, maxRetriesPerRequest: null },
     });
 
-    let stagehandMod = createStagehandModule({ ...cfg, SCRAPING_PROVIDER: 'fixture' });
+    let browserMod = createWorkerBrowserModule({ ...cfg, SCRAPING_PROVIDER: 'fixture' });
     let simulatedCrashCount = 0;
 
     // Worker 1 simulates sudden termination mid-ANALYZING on attempt 1
@@ -508,7 +508,7 @@ async function main() {
           backend: recoveryBackend,
           config: { ...cfg, SCRAPING_PROVIDER: 'fixture', AI_PROVIDER: 'mock' },
           logger,
-          getStagehandModule: async () => stagehandMod,
+          getBrowserModule: async () => browserMod,
           attempt,
           maxAttempts: 3,
           onStageReached: async (stage) => {
@@ -568,7 +568,7 @@ async function main() {
           backend: recoveryBackend,
           config: { ...cfg, SCRAPING_PROVIDER: 'fixture', AI_PROVIDER: 'mock' },
           logger,
-          getStagehandModule: async () => stagehandMod,
+          getBrowserModule: async () => browserMod,
           attempt: job.attemptsMade + 1,
           maxAttempts: 2,
           onStageReached: async (stage) => {
@@ -601,7 +601,7 @@ async function main() {
     await exhaustQueue.obliterate({ force: true }).catch(() => undefined);
     await recQueue.close();
     await exhaustQueue.close();
-    await stagehandMod.sessionManager.closeAllSessions();
+    await browserMod.sessionManager.closeAllSessions();
 
     // 5c: Real SIGKILL mid-SCRAPING on isolated OS child worker + BullMQ stalled-job recovery
     const sigkillJobId = randomUUID();
@@ -664,10 +664,10 @@ async function main() {
         QUEUE_MODE: 'bullmq',
         WORKER_HEALTH_PORT: '4103',
         WORKER_CONCURRENCY: '2',
-        SCRAPING_PROVIDER: 'stagehand',
-        STAGEHAND_ENABLED: 'true',
-        STAGEHAND_BROWSER_PROVIDER: 'local',
-        STAGEHAND_MAX_REVIEWS_PER_PRODUCT: '5',
+        SCRAPING_PROVIDER: 'browser',
+        BROWSER_ENABLED: 'true',
+        BROWSER_PROVIDER: 'local',
+        BROWSER_MAX_REVIEWS_PER_PRODUCT: '5',
         AI_PROVIDER: resolvedAiProvider,
         AI_REQUEST_TIMEOUT_MS: '90000',
       },
@@ -1037,7 +1037,7 @@ async function main() {
       ),
       '',
       `## 2. Standalone Worker Contract & Execution (${report.workerContractAndExecution.status})`,
-      `- Amazon live job (\`stagehand\` + \`${report.tokenrouterLiveAi?.providerUsedForInfraVerification ?? 'unknown'}\`): \`${report.workerContractAndExecution.details.amazonLiveJobStatus}\` (${report.workerContractAndExecution.details.amazonCollectedReviews} reviews)`,
+      `- Amazon live job (\`hermes-browser\` + \`${report.tokenrouterLiveAi?.providerUsedForInfraVerification ?? 'unknown'}\`): \`${report.workerContractAndExecution.details.amazonLiveJobStatus}\` (${report.workerContractAndExecution.details.amazonCollectedReviews} reviews)`,
       `- Flipkart sample job: \`${report.workerContractAndExecution.details.flipkartSampleJobStatus}\``,
       `- Truth Score Version: \`${report.workerContractAndExecution.details.truthScoreVersion}\``,
       '',

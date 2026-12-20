@@ -55,6 +55,46 @@ export class SupabasePipelineBackend implements IPipelineExecutionBackend {
     ]);
   }
 
+  async getAdminBrowserVisibility(
+    userId: string,
+    analysisJobId?: string,
+  ): Promise<{ isAdmin: boolean; showVisibleWindow: boolean }> {
+    const { data: roleRows, error: roleErr } = await this.client
+      .from('user_roles')
+      .select('role')
+      .eq('user_id', userId);
+    assertNoDbError('user_roles', 'select_admin_vis', roleErr);
+    const isAdmin = ((roleRows ?? []) as Array<{ role: string }>).some((r) => r.role === 'admin');
+    if (!isAdmin) {
+      return { isAdmin: false, showVisibleWindow: false };
+    }
+
+    const keys = ['browser.admin_visible_window'];
+    if (analysisJobId) {
+      keys.push(`browser.job_override:${analysisJobId}`);
+    }
+    const { data: settingsRows } = await this.client
+      .from('system_settings')
+      .select('key, value_json')
+      .in('key', keys);
+
+    const map = new Map<string, { enabled?: boolean }>();
+    for (const row of (settingsRows ?? []) as Array<{ key: string; value_json: unknown }>) {
+      if (row.value_json && typeof row.value_json === 'object') {
+        map.set(row.key, row.value_json as { enabled?: boolean });
+      }
+    }
+    const override = analysisJobId ? map.get(`browser.job_override:${analysisJobId}`) : undefined;
+    if (override && typeof override.enabled === 'boolean') {
+      return { isAdmin: true, showVisibleWindow: override.enabled };
+    }
+    const globalSetting = map.get('browser.admin_visible_window');
+    return {
+      isAdmin: true,
+      showVisibleWindow: globalSetting?.enabled ?? true,
+    };
+  }
+
   async findAnalysisJobByIdempotency(
     userId: string,
     idempotencyKey: string,

@@ -8,8 +8,8 @@ import {
   ExtractionFactory,
   PageAccessDetector,
   ThreeStageExtractionStrategy,
-  StagehandMetricsCollector,
-} from '../apps/worker/dist/stagehand/index.js';
+  BrowserMetricsCollector,
+} from '../apps/worker/dist/browser/index.js';
 
 const AMAZON_PRODUCTS = [
   {
@@ -211,7 +211,7 @@ async function runOneProduct(baseConfig, item) {
   const sm = new BrowserSessionManager(rtConfig, rm);
   const resolved = MarketplaceResolver.resolve(item.url);
   const adapter = ExtractionFactory.createAdapter(resolved.marketplace);
-  const metrics = new StagehandMetricsCollector();
+  const metrics = new BrowserMetricsCollector();
   const startedAt = Date.now();
   let sess = null;
   let result = null;
@@ -246,13 +246,12 @@ async function runOneProduct(baseConfig, item) {
 
     const baseCtx = {
       page: sess.page,
-      stagehand: sess.stagehand,
       resolved,
       currentUrl: await sess.page.url(),
       pageNumber: 1,
       maxReviewsRemaining: 10,
       pageTimeoutMs: 30000,
-      allowStagehandFallback: false,
+      allowAdaptiveFallback: false,
     };
 
     const product = await adapter.extractProduct(baseCtx);
@@ -486,7 +485,7 @@ const rateLimitCheck = PageAccessDetector.classify({
   httpStatus: 429,
 });
 
-const outDir = resolve(process.cwd(), 'artifacts/stagehand-live-reliability');
+const outDir = resolve(process.cwd(), 'artifacts/hermes-live-reliability');
 mkdirSync(outDir, { recursive: true });
 const report = {
   generatedAt: new Date().toISOString(),

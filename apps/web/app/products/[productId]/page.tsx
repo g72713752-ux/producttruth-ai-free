@@ -8,7 +8,7 @@ import { ProductReport, type ReportPayload } from '@/components/report/ProductRe
 import { Card, Skeleton } from '@/components/ui/primitives';
 
 export default function ProductReportPage() {
-  const params = useParams<{ productId: string }>();
+  const params = useParams<{ productId: string }>()!;
   const [report, setReport] = useState<ReportPayload | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

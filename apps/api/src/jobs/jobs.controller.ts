@@ -11,7 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { from, interval, map, Observable, switchMap, takeWhile } from 'rxjs';
+import { interval, map, Observable, takeWhile } from 'rxjs';
 import { MarketplaceResolutionError, MarketplaceResolver } from '@producttruth/scraping-contracts';
 import { AnalyzeProductRequestSchema, type AnalyzeProductRequest } from '@producttruth/validation';
 import type { JobStatus } from '@producttruth/shared-contracts';
@@ -60,96 +60,6 @@ export class JobsController {
         `${user.userId}:${resolved.marketplace}:${resolved.countryCode}:${resolved.externalProductId}:${body.mode}:${body.reviewLimit}:${new Date().toISOString().slice(0, 13)}`,
       ).slice(0, 32);
 
-    if (this.store.isSupabaseMode) {
-      const repo = this.store.requireSupabaseRepo();
-      const existingJob = await repo.findAnalysisJobByIdempotency(user.userId, idempotencyKey);
-      if (existingJob) {
-        const listing = await repo.getProductListing(existingJob.product_listing_id);
-        return {
-          jobId: existingJob.id,
-          status: existingJob.status,
-          productId: listing?.product_id ?? null,
-          listingId: existingJob.product_listing_id,
-          resolved,
-          deduplicated: true,
-        };
-      }
-
-      await this.budgetQuota.assertCanStartAnalysis({
-        userId: user.userId,
-        mode: body.mode,
-        requestedReviewLimit: body.reviewLimit,
-      });
-
-      const now = new Date().toISOString();
-      const provisionalProductId = this.store.newId();
-      const provisionalListingId = this.store.newId();
-      const { product, listing } = await repo.upsertProductAndListing({
-        product: {
-          id: provisionalProductId,
-          name: `${resolved.marketplace.toUpperCase()} Product ${resolved.externalProductId}`,
-          brand: null,
-          category: 'electronics',
-          description: null,
-          image_url: null,
-          created_at: now,
-          updated_at: now,
-        },
-        listing: {
-          id: provisionalListingId,
-          product_id: provisionalProductId,
-          marketplace: resolved.marketplace,
-          external_product_id: resolved.externalProductId,
-          canonical_url: resolved.canonicalUrl,
-          country_code: resolved.countryCode,
-          currency: resolved.currency,
-          last_scraped_at: null,
-          created_at: now,
-        },
-      });
-
-      const jobRow = await repo.createAnalysisJob({
-        id: this.store.newId(),
-        user_id: user.userId,
-        product_listing_id: listing.id,
-        status: 'QUEUED',
-        progress: 0,
-        mode: body.mode,
-        requested_review_limit: body.reviewLimit,
-        collected_review_count: 0,
-        qualified_review_count: 0,
-        rejected_review_count: 0,
-        error_code: null,
-        error_message: null,
-        idempotency_key: idempotencyKey,
-        pipeline_version: 'v1.0.0',
-        started_at: null,
-        completed_at: null,
-        created_at: now,
-      });
-
-      try {
-        await this.pipelineRunner.enqueueAnalysisJob(jobRow.id);
-      } catch (err) {
-        await repo.updateAnalysisJob(jobRow.id, {
-          status: 'FAILED',
-          error_code: 'QUEUE_ENQUEUE_FAILED',
-          error_message: err instanceof Error ? err.message : String(err),
-          completed_at: new Date().toISOString(),
-        });
-        throw err;
-      }
-
-      return {
-        jobId: jobRow.id,
-        status: 'QUEUED',
-        productId: product.id,
-        listingId: listing.id,
-        resolved,
-        deduplicated: false,
-      };
-    }
-
     const existingJob = this.store
       .readLocalState()
       .analysisJobs.find((j) => j.user_id === user.userId && j.idempotency_key === idempotencyKey);
@@ -168,7 +78,7 @@ export class JobsController {
       };
     }
 
-    await this.budgetQuota.assertCanStartAnalysis({
+    this.budgetQuota.assertCanStartAnalysis({
       userId: user.userId,
       mode: body.mode,
       requestedReviewLimit: body.reviewLimit,
@@ -249,26 +159,7 @@ export class JobsController {
 
   @Get('jobs')
   @ApiOperation({ summary: 'List analysis jobs for the authenticated user' })
-  async listMyJobs(@CurrentUser() user: AuthUserContext) {
-    if (this.store.isSupabaseMode) {
-      const repo = this.store.requireSupabaseRepo();
-      const jobs = await repo.listAnalysisJobsForUser(user.userId);
-      const items = await Promise.all(
-        jobs.map(async (j) => {
-          const listing = await repo.getProductListing(j.product_listing_id);
-          const product = listing ? await repo.getProduct(listing.product_id) : null;
-          return {
-            ...j,
-            productId: product?.id ?? null,
-            productName: product?.name ?? null,
-            marketplace: listing?.marketplace ?? null,
-            externalProductId: listing?.external_product_id ?? null,
-          };
-        }),
-      );
-      return { items, total: items.length };
-    }
-
+  listMyJobs(@CurrentUser() user: AuthUserContext) {
     const state = this.store.readLocalState();
     const jobs = state.analysisJobs
       .filter((j) => j.user_id === user.userId)
@@ -292,34 +183,7 @@ export class JobsController {
 
   @Get('jobs/:jobId')
   @ApiOperation({ summary: 'Get analysis job progress and metadata' })
-  async getJob(@CurrentUser() user: AuthUserContext, @Param('jobId') jobId: string) {
-    if (this.store.isSupabaseMode) {
-      const repo = this.store.requireSupabaseRepo();
-      const job = await repo.getAnalysisJob(jobId);
-      if (!job) {
-        throw new NotFoundException({
-          errorCode: 'JOB_NOT_FOUND',
-          message: 'Analysis job not found.',
-        });
-      }
-      if (job.user_id !== user.userId && user.role !== 'admin') {
-        throw new ForbiddenException({
-          errorCode: 'JOB_ACCESS_DENIED',
-          message: 'You do not have access to this analysis job.',
-        });
-      }
-      const listing = await repo.getProductListing(job.product_listing_id);
-      const product = listing ? await repo.getProduct(listing.product_id) : null;
-      return {
-        ...job,
-        productId: product?.id ?? null,
-        productName: product?.name ?? null,
-        marketplace: listing?.marketplace ?? null,
-        externalProductId: listing?.external_product_id ?? null,
-        canonicalUrl: listing?.canonical_url ?? null,
-      };
-    }
-
+  getJob(@CurrentUser() user: AuthUserContext, @Param('jobId') jobId: string) {
     const state = this.store.readLocalState();
     const job = state.analysisJobs.find((j) => j.id === jobId);
     if (!job) {
@@ -354,52 +218,24 @@ export class JobsController {
     @CurrentUser() user: AuthUserContext,
     @Param('jobId') jobId: string,
   ): Observable<{ data: unknown }> {
-    return from(this.getJob(user, jobId)).pipe(
-      switchMap((initial) => {
-        if (isTerminalStatus(initial.status as JobStatus)) {
-          return new Observable<{ data: unknown }>((subscriber) => {
-            subscriber.next({ data: initial });
-            subscriber.complete();
-          });
-        }
+    const job = this.getJob(user, jobId);
+    if (isTerminalStatus(job.status as JobStatus)) {
+      return new Observable((subscriber) => {
+        subscriber.next({ data: job });
+        subscriber.complete();
+      });
+    }
 
-        return interval(500).pipe(
-          switchMap(() => from(this.getJob(user, jobId))),
-          takeWhile((snapshot) => !isTerminalStatus(snapshot.status as JobStatus), true),
-          map((snapshot) => ({ data: snapshot })),
-        );
-      }),
+    return interval(500).pipe(
+      map(() => this.getJob(user, jobId)),
+      takeWhile((snapshot) => !isTerminalStatus(snapshot.status as JobStatus), true),
+      map((snapshot) => ({ data: snapshot })),
     );
   }
 
   @Post('jobs/:jobId/cancel')
   @ApiOperation({ summary: 'Cancel an active analysis job' })
-  async cancelJob(@CurrentUser() user: AuthUserContext, @Param('jobId') jobId: string) {
-    if (this.store.isSupabaseMode) {
-      const repo = this.store.requireSupabaseRepo();
-      const job = await repo.getAnalysisJob(jobId);
-      if (!job) {
-        throw new NotFoundException({
-          errorCode: 'JOB_NOT_FOUND',
-          message: 'Analysis job not found.',
-        });
-      }
-      if (job.user_id !== user.userId && user.role !== 'admin') {
-        throw new ForbiddenException({
-          errorCode: 'JOB_ACCESS_DENIED',
-          message: 'You do not have permission to cancel this job.',
-        });
-      }
-      if (isTerminalStatus(job.status as JobStatus)) {
-        return { jobId, status: job.status, cancelled: false };
-      }
-      await repo.updateAnalysisJob(jobId, {
-        status: 'CANCELLED',
-        completed_at: new Date().toISOString(),
-      });
-      return { jobId, status: 'CANCELLED', cancelled: true };
-    }
-
+  cancelJob(@CurrentUser() user: AuthUserContext, @Param('jobId') jobId: string) {
     const job = this.store.readLocalState().analysisJobs.find((j) => j.id === jobId);
     if (!job) {
       throw new NotFoundException({

@@ -3,8 +3,6 @@ import type { StagehandRuntimeConfig } from '../config/stagehand.config.js';
 import type { StagehandDiagnosticCollector } from '../diagnostics/diagnostics.collector.js';
 import { redactSensitiveUrl } from '../diagnostics/diagnostics.redactor.js';
 import type { BrowserSessionManager } from '../lifecycle/browser-session.manager.js';
-import type { Mem0ScrapingService } from '../memory/mem0.service.js';
-import type { UntrustedMemoryContext } from '../memory/mem0.types.js';
 import type {
   MarketplaceBrowserAdapter,
   VerifiedExtractedReview,
@@ -63,7 +61,6 @@ export class ExtractionOrchestrator {
     private readonly config: StagehandRuntimeConfig,
     private readonly sessionManager: BrowserSessionManager,
     private readonly logger?: StructuredLogger,
-    private readonly mem0Service?: Mem0ScrapingService,
   ) {}
 
   async run(params: {
@@ -200,14 +197,6 @@ export class ExtractionOrchestrator {
 
       this.sessionManager.updateState(sessionId, 'EXTRACTING', diag);
       const allowFallback = Boolean(this.config.modelName && this.config.modelApiKey);
-      const memoryContext: UntrustedMemoryContext | undefined = this.mem0Service
-        ? await this.mem0Service
-            .retrieveExtractionContext({
-              marketplace: params.adapter.marketplace,
-              pageType: initialPageCheck.pageType,
-            })
-            .catch(() => undefined)
-        : undefined;
 
       const baseContext = {
         page: session.page,
@@ -219,7 +208,6 @@ export class ExtractionOrchestrator {
         pageTimeoutMs: this.config.pageTimeoutMs,
         allowStagehandFallback: allowFallback,
         allowedFixtureOrigin: params.allowedFixtureOrigin,
-        memoryContext,
       };
 
       const product = await traceBrowserOperation(
@@ -255,11 +243,6 @@ export class ExtractionOrchestrator {
       const maxPages = this.config.maxPagesPerJob;
       const targetReviews = Math.min(params.maxReviews, this.config.maxReviewsPerProduct);
       let navigatedToReviews = false;
-      let lastStrategyUsed:
-        'approved_dom_selector' | 'memory_assisted_selector' | 'stagehand_observe_extract' =
-        'approved_dom_selector';
-      const usedMemoryIds = new Set<string>();
-      const extractionStartedMs = Date.now();
 
       for (let pageNumber = 1; pageNumber <= maxPages && nextPageUrl; pageNumber++) {
         if (params.isCancelled?.()) {
@@ -338,12 +321,6 @@ export class ExtractionOrchestrator {
         );
 
         metrics.record({ pagesProcessed: 1 });
-        if (extractedPage.strategyUsed) {
-          lastStrategyUsed = extractedPage.strategyUsed;
-        }
-        for (const memId of extractedPage.usedMemoryIds ?? []) {
-          usedMemoryIds.add(memId);
-        }
 
         if (seenFingerprints.has(extractedPage.pageFingerprint)) {
           logBrowserOperation(
@@ -435,30 +412,6 @@ export class ExtractionOrchestrator {
         }
       }
 
-      if (this.mem0Service) {
-        await this.mem0Service
-          .recordExtractionOutcome({
-            scrapingJobId: params.scrapingJobId,
-            marketplace: params.adapter.marketplace,
-            pageType: checkpoints.length > 0 ? 'REVIEW_PAGE' : initialPageCheck.pageType,
-            strategy: lastStrategyUsed,
-            extracted: collectedReviews.length + invalidRecords.length,
-            validated: collectedReviews.length,
-            rejected: invalidRecords.length,
-            selectorFailures: 0,
-            extractionDurationMs: Date.now() - extractionStartedMs,
-            extractionVersion: params.adapter.adapterVersion,
-            verificationStatus: collectedReviews.length > 0 ? 'TESTED' : 'CANDIDATE',
-            usedMemoryIds: Array.from(usedMemoryIds),
-            evidence: [
-              `product:${resolved.externalProductId}`,
-              `pages:${checkpoints.length}`,
-              `strategy:${lastStrategyUsed}`,
-            ],
-          })
-          .catch(() => undefined);
-      }
-
       return {
         scrapingJobId: params.scrapingJobId,
         browserSessionId: sessionId,
@@ -473,27 +426,6 @@ export class ExtractionOrchestrator {
       };
     } catch (error) {
       failureReason = error instanceof Error ? error.message : String(error);
-      if (this.mem0Service && error instanceof StagehandExtractionError) {
-        await this.mem0Service
-          .recordExtractionOutcome({
-            scrapingJobId: params.scrapingJobId,
-            marketplace: params.adapter.marketplace,
-            pageType: 'UNKNOWN',
-            strategy: 'approved_dom_selector',
-            extracted: collectedReviews.length,
-            validated: collectedReviews.length,
-            rejected: invalidRecords.length,
-            selectorFailures: 1,
-            extractionDurationMs: 0,
-            extractionVersion: params.adapter.adapterVersion,
-            verificationStatus: 'CANDIDATE',
-            usedMemoryIds: [],
-            failureCategory: error.errorCode,
-            failureReason: error.message,
-            evidence: [`product:${resolved.externalProductId}`, `error:${error.errorCode}`],
-          })
-          .catch(() => undefined);
-      }
       if (
         error instanceof StagehandExtractionError &&
         [

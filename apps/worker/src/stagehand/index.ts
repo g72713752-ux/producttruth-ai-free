@@ -36,5 +36,4 @@ export * from './diagnostics/diagnostics.redactor.js';
 export * from './diagnostics/diagnostics.collector.js';
 export * from './diagnostics/diagnostics.reporter.js';
 export * from './diagnostics/diagnostics.runner.js';
-export * from './memory/index.js';
 export * from './stagehand.module.js';

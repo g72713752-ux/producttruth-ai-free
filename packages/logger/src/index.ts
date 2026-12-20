@@ -32,15 +32,9 @@ const REDACTED_KEYS = [
   'password',
   'token',
   'SUPABASE_SECRET_KEY',
-  'APIFY_API_KEY',
   'APIFY_API_TOKEN',
   'OPENAI_API_KEY',
   'GEMINI_API_KEY',
-  'MEM0_API_KEY',
-  'MEM0_LLM_API_KEY',
-  'MEM0_EMBEDDER_API_KEY',
-  'mem0ApiKey',
-  'mem0_api_key',
   'CREDENTIALS_ENCRYPTION_KEY',
   '*.apiKey',
   '*.token',
@@ -88,5 +82,3 @@ export function createLogger(options: {
 
   return wrapPino(instance);
 }
-
-export * from './metrics.js';
