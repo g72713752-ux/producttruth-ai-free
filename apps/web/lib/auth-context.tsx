@@ -1,7 +1,13 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { ApiClientError, apiFetch, getStoredToken, setStoredToken } from './api-client';
+import {
+  AUTH_SESSION_INVALID_EVENT,
+  ApiClientError,
+  apiFetch,
+  getStoredToken,
+  setStoredToken,
+} from './api-client';
 
 export interface SessionUser {
   userId: string;
@@ -52,6 +58,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
+    const handleInvalidSession = () => {
+      setUser(null);
+      setToken(null);
+      setLoading(false);
+    };
+    window.addEventListener(AUTH_SESSION_INVALID_EVENT, handleInvalidSession);
     const savedTheme =
       typeof window !== 'undefined' ? window.localStorage.getItem('pt_theme') : null;
     if (savedTheme === 'dark') {
@@ -59,6 +71,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       document.documentElement.classList.add('dark');
     }
     void refreshSession();
+    return () => window.removeEventListener(AUTH_SESSION_INVALID_EVENT, handleInvalidSession);
   }, [refreshSession]);
 
   const toggleTheme = useCallback(() => {

@@ -25,6 +25,15 @@ export function setStoredToken(token: string | null): void {
   }
 }
 
+export const AUTH_SESSION_INVALID_EVENT = 'producttruth:auth-session-invalid';
+
+export function invalidateStoredSession(): void {
+  setStoredToken(null);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(AUTH_SESSION_INVALID_EVENT));
+  }
+}
+
 export async function apiFetch<T>(
   path: string,
   options: RequestInit & { token?: string | null } = {},
@@ -52,6 +61,9 @@ export async function apiFetch<T>(
       if (body.message) message = body.message;
     } catch {
       // keep fallback
+    }
+    if (res.status === 401 && token && !path.startsWith('/auth/local/')) {
+      invalidateStoredSession();
     }
     throw new ApiClientError(res.status, errorCode, message);
   }

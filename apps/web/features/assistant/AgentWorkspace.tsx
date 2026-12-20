@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
-import { getStoredToken, apiFetch } from '@/lib/api-client';
+import { apiFetch, getStoredToken, invalidateStoredSession } from '@/lib/api-client';
 
 interface Citation {
   reviewId: string;
@@ -140,6 +140,10 @@ async function consumeAgentStream(
   onEvent: (event: AgentStreamEvent) => void,
 ): Promise<void> {
   if (!response.ok) {
+    if (response.status === 401) {
+      invalidateStoredSession();
+      throw new Error('Your session expired. Please sign in again.');
+    }
     let message = `The request failed (${response.status}).`;
     try {
       const body: unknown = await response.json();

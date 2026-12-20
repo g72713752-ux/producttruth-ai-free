@@ -96,3 +96,44 @@ test.describe('ProductTruth AI Workspace Persistence & Isolation E2E', () => {
     await expect(page.getByText('Profile settings saved.')).toBeVisible({ timeout: 10_000 });
   });
 });
+
+test('requires sign-in when the Agent rejects a stale session', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('pt_access_token', 'stale-session-token');
+  });
+  await page.route('**/api/v1/auth/me', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        user: { userId: 'stale-user', email: 'stale@example.test', role: 'user' },
+      }),
+    }),
+  );
+  await page.route('**/api/v1/assistant/conversations', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({ items: [] }),
+    }),
+  );
+  await page.route('**/api/assistant/stream', (route) =>
+    route.fulfill({
+      status: 401,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        errorCode: 'AUTH_INVALID_SIGNATURE',
+        message: 'Token signature verification failed.',
+      }),
+    }),
+  );
+
+  await page.goto('/assistant');
+  const message = page.getByLabel('Message to ProductTruth Agent');
+  await expect(message).toBeVisible();
+  await message.fill('hello');
+  await page.getByRole('button', { name: 'Send message' }).click();
+
+  await expect(page.getByRole('heading', { name: 'Sign in required' })).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => window.localStorage.getItem('pt_access_token')))
+    .toBeNull();
+});
