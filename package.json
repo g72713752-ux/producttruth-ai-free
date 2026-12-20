@@ -8,7 +8,7 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "typecheck": "pnpm --filter \"./packages/*\" build && pnpm -r --if-present typecheck && tsc --noEmit",
+    "typecheck": "pnpm --filter \"./packages/*\" build && pnpm --filter @producttruth/worker build && pnpm -r --if-present typecheck && tsc --noEmit",
     "test": "pnpm test:unit && pnpm test:integration",
     "test:unit": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
