@@ -12,7 +12,9 @@ import {
 import {
   hasFallbackAIConfig,
   hasLiveAIConfig,
+  hasLiveApifyConfig,
   hasLiveBrowserConfig,
+  hasLiveStagehandConfig,
   type AppConfig,
 } from '@producttruth/config';
 import type {
@@ -53,6 +55,13 @@ import {
   isTerminalStatus,
 } from './job-state-machine.js';
 import type { IPipelineExecutionBackend } from './pipeline-backend.interface.js';
+import {
+  createApifyScrapingProvider,
+  extractProductMetadataFromRawItems,
+  resolveScrapingPollPolicy,
+  summarizeScrapingIssue,
+  waitForScrapingRunStatus,
+} from './scraping-support.js';
 
 function resolveFixturesDir(): string {
   const candidates = [resolve(process.cwd(), 'fixtures'), resolve(process.cwd(), '../../fixtures')];
@@ -176,6 +185,7 @@ export interface ExecuteAnalysisPipelineParams {
   config: AppConfig;
   logger: StructuredLogger;
   getBrowserModule: () => Promise<WorkerBrowserModuleContext>;
+  getStagehandModule?: () => Promise<{ provider: ScrapingProvider }>;
   hasBrowserFixtureOverride?: boolean;
   attempt?: number;
   maxAttempts?: number;
@@ -288,15 +298,25 @@ export async function executeAnalysisPipeline(
       }
       if (mode === 'byok') {
         throw new Error(
-          'BYOK mode is retired; live scraping uses server-managed Hermes browser execution.',
+          'BYOK mode is retired; live scraping uses server-managed Apify actor or browser execution.',
         );
+      }
+      if (hasLiveApifyConfig(config)) {
+        return createApifyScrapingProvider(config);
+      }
+      if (hasLiveStagehandConfig(config)) {
+        if (params.getStagehandModule) {
+          return (await params.getStagehandModule()).provider;
+        }
+        const { createStagehandModule } = await import('../stagehand/stagehand.module.js');
+        return createStagehandModule(config).provider;
       }
       if (hasLiveBrowserConfig(config) || params.hasBrowserFixtureOverride) {
         return (await params.getBrowserModule()).provider;
       }
       if (config.NODE_ENV !== 'test') {
         throw new Error(
-          'Live browser collection requires SCRAPING_PROVIDER=browser and BROWSER_ENABLED=true; refusing silent fallback to 22-review sample fixtures.',
+          'Live collection requires SCRAPING_PROVIDER=apify with APIFY_ACTOR_SERVICE_URL (or legacy SCRAPING_PROVIDER=browser with BROWSER_ENABLED=true); refusing silent fallback to 22-review sample fixtures.',
         );
       }
       return new FixtureScrapingProvider(resolveFixturesDir());
@@ -310,7 +330,9 @@ export async function executeAnalysisPipeline(
     const effectiveMaxReviews =
       scrapingProvider.name === 'hermes-browser'
         ? Math.max(1, Math.min(job.requested_review_limit, config.BROWSER_MAX_REVIEWS_PER_PRODUCT))
-        : job.requested_review_limit;
+        : scrapingProvider.name === 'apify'
+          ? Math.max(1, Math.min(job.requested_review_limit, config.APIFY_MAX_REVIEWS_PER_PRODUCT))
+          : job.requested_review_limit;
     const scrapeStartedAt = Date.now();
     const run = await scrapingProvider.start({
       marketplace: listing.marketplace,
@@ -352,11 +374,21 @@ export async function executeAnalysisPipeline(
       status: run.status,
       requested_limit: job.requested_review_limit,
       idempotency_key: `${job.idempotency_key}:scrape`,
-      browser_provider: scrapingProvider.name === 'hermes-browser' ? config.BROWSER_PROVIDER : null,
+      browser_provider:
+        scrapingProvider.name === 'hermes-browser'
+          ? config.BROWSER_PROVIDER
+          : scrapingProvider.name === 'stagehand'
+            ? config.STAGEHAND_BROWSER_PROVIDER
+            : null,
       current_page_number: browserDetails?.checkpoints.length ?? 0,
       failed_review_count: browserDetails?.invalidRecords.length ?? 0,
       blocked_reason: browserDetails?.blockedReason ?? null,
-      stagehand_version: scrapingProvider.name === 'hermes-browser' ? 'hermes-cdp-1.0.0' : null,
+      stagehand_version:
+        scrapingProvider.name === 'hermes-browser'
+          ? 'hermes-cdp-1.0.0'
+          : scrapingProvider.name === 'stagehand'
+            ? '4.5.0'
+            : null,
       created_at: now,
       updated_at: now,
     };
@@ -372,7 +404,13 @@ export async function executeAnalysisPipeline(
       started_at: run.startedAt,
       finished_at: run.status === 'SUCCEEDED' || run.status === 'FAILED' ? now : null,
       estimated_cost: run.estimatedCostUsd,
-      actual_cost: run.provider === 'fixture' || run.provider === 'hermes-browser' ? 0 : null,
+      actual_cost:
+        run.provider === 'fixture' ||
+        run.provider === 'apify' ||
+        run.provider === 'hermes-browser' ||
+        run.provider === 'stagehand'
+          ? 0
+          : null,
       currency: 'USD',
       error_code: browserDetails?.status === 'BLOCKED' ? 'ACCESS_BLOCKED' : null,
       error_message: browserDetails?.blockedReason ?? null,
@@ -438,20 +476,16 @@ export async function executeAnalysisPipeline(
       checkpoints: checkpointRows,
     });
 
-    let finalStatus = await scrapingProvider.getRunStatus(run.runId);
-    let pollAttempts = 0;
-    while (
-      (finalStatus.status === 'READY' || finalStatus.status === 'RUNNING') &&
-      pollAttempts < 30
-    ) {
-      if (await isJobCancelled()) {
-        await scrapingProvider.cancel(run.runId);
-        return { analysisJobId: jobId, skipped: true, status: 'CANCELLED' };
-      }
-      await new Promise((r) => setTimeout(r, 1000));
-      finalStatus = await scrapingProvider.getRunStatus(run.runId);
-      pollAttempts++;
+    const pollResult = await waitForScrapingRunStatus({
+      provider: scrapingProvider,
+      runId: run.runId,
+      config,
+      isCancelled: isJobCancelled,
+    });
+    if (pollResult.cancelled) {
+      return { analysisJobId: jobId, skipped: true, status: 'CANCELLED' };
     }
+    const finalStatus = pollResult.status;
 
     metrics.recordScrapingRun(
       Date.now() - scrapeStartedAt,
@@ -461,6 +495,14 @@ export async function executeAnalysisPipeline(
           ? 'SUCCEEDED'
           : 'FAILED',
     );
+
+    if (pollResult.timedOut) {
+      const timeoutMs = resolveScrapingPollPolicy(scrapingProvider.name, config).timeoutMs;
+      await scrapingProvider.cancel(run.runId).catch(() => undefined);
+      throw new Error(
+        `Scraping run timed out after ${timeoutMs}ms with status ${finalStatus.status}`,
+      );
+    }
 
     if (finalStatus.status !== 'SUCCEEDED' || !finalStatus.datasetId) {
       throw new Error(
@@ -506,17 +548,15 @@ export async function executeAnalysisPipeline(
 
     await backend.insertRawDatasetFile(rawFileRow, rawJsonPayload);
 
-    const firstWithMeta = rawItems.find((item) => typeof item.productName === 'string');
-    if (firstWithMeta) {
-      const updatedCategory =
-        typeof firstWithMeta.category === 'string' ? firstWithMeta.category : product.category;
-      product.category = updatedCategory;
+    const rawProductMeta = extractProductMetadataFromRawItems(rawItems);
+    if (rawProductMeta.productName || rawProductMeta.brand || rawProductMeta.category) {
+      if (rawProductMeta.category) {
+        product.category = rawProductMeta.category;
+      }
       await backend.updateProductMetadata(product.id, {
-        ...(typeof firstWithMeta.productName === 'string'
-          ? { name: firstWithMeta.productName }
-          : {}),
-        ...(typeof firstWithMeta.brand === 'string' ? { brand: firstWithMeta.brand } : {}),
-        ...(typeof firstWithMeta.category === 'string' ? { category: firstWithMeta.category } : {}),
+        ...(rawProductMeta.productName ? { name: rawProductMeta.productName } : {}),
+        ...(rawProductMeta.brand ? { brand: rawProductMeta.brand } : {}),
+        ...(rawProductMeta.category ? { category: rawProductMeta.category } : {}),
         updated_at: new Date().toISOString(),
       });
     }
@@ -862,6 +902,18 @@ export async function executeAnalysisPipeline(
     // PARTIAL when the scrape was empty or nothing was accepted after normalization.
     const finalJobStatus = resolveFinalJobStatus(rawItems.length, acceptedNormalized.length);
     await transitionJob(finalJobStatus, 100);
+    if (finalJobStatus === 'PARTIAL') {
+      const issue = summarizeScrapingIssue({
+        rawItems,
+        acceptedReviewCount: acceptedNormalized.length,
+      });
+      if (issue) {
+        await backend.updateAnalysisJob(jobId, {
+          error_code: issue.errorCode,
+          error_message: issue.errorMessage,
+        });
+      }
+    }
 
     return {
       analysisJobId: jobId,

@@ -1,6 +1,6 @@
 import { wrapUntrustedReviewPayload } from '@producttruth/ai-contracts';
-import { hasLiveBrowserConfig } from '@producttruth/config';
-import { TERMINAL_JOB_STATUSES } from '@producttruth/shared-contracts';
+import { hasLiveScrapingConfig } from '@producttruth/config';
+import { TERMINAL_JOB_STATUSES, type JobStatus } from '@producttruth/shared-contracts';
 import { MarketplaceResolutionError, MarketplaceResolver } from '@producttruth/scraping-contracts';
 import type { ComparisonWorkflowService } from '../comparison/comparison-workflow.service';
 import type { DataStoreService } from '../common/data-store.service';
@@ -9,7 +9,7 @@ import type { EvidenceService } from '../evidence/evidence.service';
 import type { EvidenceReviewRecord } from '../evidence/evidence.types';
 import type { PipelineRunnerService } from '../jobs/pipeline-runner.service';
 import type { BudgetQuotaService } from '../scraping/budget-quota.service';
-import type { RegisteredAgentTool, ToolExecutionContext } from './agent.types';
+import type { RegisteredAgentTool } from './agent.types';
 
 const SAMPLE_FIXTURE_IDS = new Set([
   'amazon:b09xs7jwhh',
@@ -200,14 +200,14 @@ export function buildProductWorkflowTools(deps: {
           : SAMPLE_FIXTURE_IDS.has(fixtureKey)
             ? 'sample'
             : 'standard';
-      if (mode === 'standard' && !hasLiveBrowserConfig(store.config)) {
+      if (mode === 'standard' && !hasLiveScrapingConfig(store.config)) {
         return {
           success: false,
-          summary: 'Live browser collection is not configured',
+          summary: 'Live collection is not configured',
           output: JSON.stringify({
             success: false,
             error:
-              'Live browser collection is not configured. Only labeled sample fixture URLs can be analyzed in sample mode.',
+              'Live collection is not configured (Apify actor service, browser, or Stagehand). Only labeled sample fixture URLs can be analyzed in sample mode.',
           }),
         };
       }
@@ -298,7 +298,7 @@ export function buildProductWorkflowTools(deps: {
       const waitLimitMs = Math.max(15_000, Math.min(agentTimeoutMs - 8_000, 90_000));
       const startedAt = Date.now();
       let job = await store.repositories.dataLab.getAnalysisJobById(jobId);
-      while (job && !TERMINAL_JOB_STATUSES.has(job.status)) {
+      while (job && !TERMINAL_JOB_STATUSES.has(job.status as JobStatus)) {
         if (ctx.signal.aborted) {
           return {
             success: false,

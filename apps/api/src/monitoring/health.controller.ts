@@ -2,7 +2,9 @@ import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   loadConfig,
+  hasLiveApifyConfig,
   hasLiveBrowserConfig,
+  hasLiveScrapingConfig,
   hasLiveStagehandConfig,
   hasLiveSupabaseConfig,
 } from '@producttruth/config';
@@ -27,10 +29,16 @@ export class HealthController {
       browserProvider:
         config.SCRAPING_PROVIDER === 'browser'
           ? config.BROWSER_PROVIDER
-          : config.STAGEHAND_BROWSER_PROVIDER,
+          : config.SCRAPING_PROVIDER === 'apify'
+            ? null
+            : config.STAGEHAND_BROWSER_PROVIDER,
       stagehandEnabled: config.STAGEHAND_ENABLED,
       stagehandConfigured: hasLiveStagehandConfig(config),
       browserConfigured: hasLiveBrowserConfig(config),
+      apifyConfigured: hasLiveApifyConfig(config),
+      apifyActorServiceUrl:
+        config.SCRAPING_PROVIDER === 'apify' ? config.APIFY_ACTOR_SERVICE_URL : null,
+      liveScrapingConfigured: hasLiveScrapingConfig(config),
       aiProvider: config.AI_PROVIDER,
       supabaseConfigured: hasLiveSupabaseConfig(config),
       timestamp: new Date().toISOString(),
@@ -99,10 +107,16 @@ export class HealthController {
       browserProvider:
         config.SCRAPING_PROVIDER === 'browser'
           ? config.BROWSER_PROVIDER
-          : config.STAGEHAND_BROWSER_PROVIDER,
+          : config.SCRAPING_PROVIDER === 'apify'
+            ? null
+            : config.STAGEHAND_BROWSER_PROVIDER,
       stagehandEnabled: config.STAGEHAND_ENABLED,
       stagehandConfigured: hasLiveStagehandConfig(config),
       browserConfigured: hasLiveBrowserConfig(config),
+      apifyConfigured: hasLiveApifyConfig(config),
+      apifyActorServiceUrl:
+        config.SCRAPING_PROVIDER === 'apify' ? config.APIFY_ACTOR_SERVICE_URL : null,
+      liveScrapingConfigured: hasLiveScrapingConfig(config),
       aiProvider: config.AI_PROVIDER,
       supabaseConfigured: hasLiveSupabaseConfig(config),
       redisReady,

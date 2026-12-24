@@ -4,13 +4,18 @@ import { resolve } from 'node:path';
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import { ProductIntelligencePipeline, type AIProvider } from '@producttruth/ai-contracts';
-import { hasLiveBrowserConfig, hasLiveStagehandConfig } from '@producttruth/config';
+import {
+  hasLiveApifyConfig,
+  hasLiveBrowserConfig,
+  hasLiveStagehandConfig,
+} from '@producttruth/config';
 import { createLogger } from '@producttruth/logger';
 import { calculateTruthScore, type ScoringReviewInput } from '@producttruth/scoring-engine';
 import {
   createReviewNormalizer,
   FixtureScrapingProvider,
   ReviewQualityEngine,
+  type ApifyActorsScrapingProvider,
   type QualityAssessment,
   type ScrapingProvider,
 } from '@producttruth/scraping-contracts';
@@ -20,7 +25,15 @@ import {
   type JobStatus,
   type Marketplace,
 } from '@producttruth/shared-contracts';
-import { resolveFinalJobStatus, resolvePipelineAIProvider } from '@producttruth/worker/pipeline';
+import {
+  createApifyScrapingProvider,
+  extractProductMetadataFromRawItems,
+  resolveFinalJobStatus,
+  resolvePipelineAIProvider,
+  resolveScrapingPollPolicy,
+  summarizeScrapingIssue,
+  waitForScrapingRunStatus,
+} from '@producttruth/worker/pipeline';
 import { pingWorkerRedis, validateRedisUrl } from '@producttruth/worker/runtime';
 import type { WorkerBrowserModuleContext } from '@producttruth/worker/browser';
 import type { StagehandModuleContext } from '@producttruth/worker/stagehand';
@@ -45,6 +58,7 @@ export class PipelineRunnerService implements OnModuleDestroy {
   private bullQueue: Queue | null = null;
   private stagehandModule: StagehandModuleContext | null = null;
   private browserModule: WorkerBrowserModuleContext | null = null;
+  private apifyProvider: ApifyActorsScrapingProvider | null = null;
   private stagehandFixtureOrigin: string | undefined;
 
   constructor(
@@ -82,6 +96,13 @@ export class PipelineRunnerService implements OnModuleDestroy {
     this.browserModule = null;
   }
 
+  getApifyProvider(): ApifyActorsScrapingProvider {
+    if (!this.apifyProvider) {
+      this.apifyProvider = createApifyScrapingProvider(this.store.config);
+    }
+    return this.apifyProvider;
+  }
+
   async getStagehandModule(): Promise<StagehandModuleContext> {
     if (!this.stagehandModule) {
       const pkg = await loadStagehandPackage();
@@ -103,6 +124,36 @@ export class PipelineRunnerService implements OnModuleDestroy {
   }
 
   async getBrowserHealth() {
+    if (hasLiveApifyConfig(this.store.config)) {
+      const provider = this.getApifyProvider();
+      const health = await provider.healthCheck();
+      return {
+        healthy: health.healthy,
+        provider: 'apify',
+        browserProvider: null,
+        activeBrowsers: 0,
+        maxConcurrency: 1,
+        memoryRssMb: Math.round((process.memoryUsage().rss / 1024 / 1024) * 10) / 10,
+        message: health.message,
+        checkedAt: health.checkedAt,
+        apifyConfigured: true,
+        apifyActorServiceUrl: this.store.config.APIFY_ACTOR_SERVICE_URL,
+      };
+    }
+    if (this.store.config.SCRAPING_PROVIDER === 'apify') {
+      return {
+        healthy: false,
+        provider: 'apify',
+        browserProvider: null,
+        activeBrowsers: 0,
+        maxConcurrency: 1,
+        memoryRssMb: Math.round((process.memoryUsage().rss / 1024 / 1024) * 10) / 10,
+        message:
+          'Apify actor service is not configured. Set APIFY_ACTOR_SERVICE_URL and valid actor IDs.',
+        checkedAt: new Date().toISOString(),
+        apifyConfigured: false,
+      };
+    }
     if (hasLiveStagehandConfig(this.store.config)) {
       const mod = await this.getStagehandModule();
       return mod.getHealth();
@@ -129,6 +180,7 @@ export class PipelineRunnerService implements OnModuleDestroy {
           ? 'Running in fixture sample mode (live browser disabled).'
           : 'Live browser runtime disabled.',
       checkedAt: new Date().toISOString(),
+      apifyConfigured: false,
     };
   }
 
@@ -201,7 +253,15 @@ export class PipelineRunnerService implements OnModuleDestroy {
                 this.store.config.BROWSER_MAX_REVIEWS_PER_PRODUCT,
               ),
             )
-          : job.requested_review_limit;
+          : scrapingProvider.name === 'apify'
+            ? Math.max(
+                1,
+                Math.min(
+                  job.requested_review_limit,
+                  this.store.config.APIFY_MAX_REVIEWS_PER_PRODUCT,
+                ),
+              )
+            : job.requested_review_limit;
       const run = await scrapingProvider.start({
         marketplace: listing.marketplace,
         countryCode: listing.country_code,
@@ -275,6 +335,7 @@ export class PipelineRunnerService implements OnModuleDestroy {
           estimated_cost: run.estimatedCostUsd,
           actual_cost:
             run.provider === 'fixture' ||
+            run.provider === 'apify' ||
             run.provider === 'stagehand' ||
             run.provider === 'hermes-browser'
               ? 0
@@ -290,7 +351,7 @@ export class PipelineRunnerService implements OnModuleDestroy {
           state.browserSessions.push({
             id: browserSessionRowId,
             scraping_job_id: scrapingJobId,
-            browser_provider: browserProviderName,
+            browser_provider: browserProviderName ?? this.store.config.BROWSER_PROVIDER,
             provider_session_id: null,
             state: scrapingDetails.status === 'BLOCKED' ? 'FAILED' : 'CLOSED',
             started_at: run.startedAt,
@@ -336,20 +397,26 @@ export class PipelineRunnerService implements OnModuleDestroy {
         }
       });
 
-      // Poll if external Actor is still RUNNING (bounded polling fallback)
-      let finalStatus = await scrapingProvider.getRunStatus(run.runId);
-      let pollAttempts = 0;
-      while (
-        (finalStatus.status === 'READY' || finalStatus.status === 'RUNNING') &&
-        pollAttempts < 30
-      ) {
-        if (this.isJobCancelled(jobId)) {
-          await scrapingProvider.cancel(run.runId);
-          return;
-        }
-        await new Promise((r) => setTimeout(r, 1000));
-        finalStatus = await scrapingProvider.getRunStatus(run.runId);
-        pollAttempts++;
+      // Provider-aware polling (Apify actor service, browser, stagehand, or custom)
+      const pollResult = await waitForScrapingRunStatus({
+        provider: scrapingProvider,
+        runId: run.runId,
+        config: this.store.config,
+        isCancelled: () => this.isJobCancelled(jobId),
+      });
+      if (pollResult.cancelled) {
+        return;
+      }
+      const finalStatus = pollResult.status;
+      if (pollResult.timedOut) {
+        const timeoutMs = resolveScrapingPollPolicy(
+          scrapingProvider.name,
+          this.store.config,
+        ).timeoutMs;
+        await scrapingProvider.cancel(run.runId).catch(() => undefined);
+        throw new Error(
+          `Scraping run timed out after ${timeoutMs}ms with status ${finalStatus.status}`,
+        );
       }
 
       if (finalStatus.status !== 'SUCCEEDED' || !finalStatus.datasetId) {
@@ -377,6 +444,7 @@ export class PipelineRunnerService implements OnModuleDestroy {
       const rawStoragePath = `${listing.marketplace}/${listing.external_product_id}/${jobId}.json`;
       const isSample = scrapingProvider.name === 'fixture' || job.mode === 'sample';
 
+      const rawProductMeta = extractProductMetadataFromRawItems(rawItems);
       this.store.mutateLocalState((state) => {
         state.rawDatasetFiles.push({
           id: rawFileId,
@@ -396,19 +464,19 @@ export class PipelineRunnerService implements OnModuleDestroy {
         });
 
         // Update product metadata if supplied by dataset items
-        const firstWithMeta = rawItems.find((item) => typeof item.productName === 'string');
-        if (firstWithMeta) {
+        if (rawProductMeta.productName || rawProductMeta.brand || rawProductMeta.category) {
           const prod = state.products.find((p) => p.id === product.id);
           if (prod) {
-            if (typeof firstWithMeta.productName === 'string') {
-              prod.name = firstWithMeta.productName;
+            if (rawProductMeta.productName) {
+              prod.name = rawProductMeta.productName;
             }
-            if (typeof firstWithMeta.brand === 'string') {
-              prod.brand = firstWithMeta.brand;
+            if (rawProductMeta.brand) {
+              prod.brand = rawProductMeta.brand;
             }
-            if (typeof firstWithMeta.category === 'string') {
-              prod.category = firstWithMeta.category;
+            if (rawProductMeta.category) {
+              prod.category = rawProductMeta.category;
             }
+            prod.updated_at = new Date().toISOString();
           }
         }
       });
@@ -781,6 +849,20 @@ export class PipelineRunnerService implements OnModuleDestroy {
       // PARTIAL when the scrape was empty or nothing was accepted after normalization.
       const finalJobStatus = resolveFinalJobStatus(rawItems.length, acceptedNormalized.length);
       this.transitionJob(jobId, finalJobStatus, 100);
+      const issue =
+        finalJobStatus === 'PARTIAL'
+          ? summarizeScrapingIssue({
+              rawItems,
+              acceptedReviewCount: acceptedNormalized.length,
+            })
+          : null;
+      this.store.mutateLocalState((state) => {
+        const j = state.analysisJobs.find((row) => row.id === jobId);
+        if (j) {
+          j.error_code = issue?.errorCode ?? null;
+          j.error_message = issue?.errorMessage ?? null;
+        }
+      });
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Pipeline execution error';
       this.logger.error('Analysis pipeline failed', {
@@ -808,8 +890,12 @@ export class PipelineRunnerService implements OnModuleDestroy {
 
     if (mode === 'byok') {
       throw new Error(
-        'BYOK mode is retired; live scraping uses server-managed Stagehand browser execution.',
+        'BYOK mode is retired; live scraping uses server-managed Apify actor or browser execution.',
       );
+    }
+
+    if (hasLiveApifyConfig(this.store.config)) {
+      return this.getApifyProvider();
     }
 
     if (hasLiveStagehandConfig(this.store.config) || this.stagehandFixtureOrigin) {
@@ -822,7 +908,7 @@ export class PipelineRunnerService implements OnModuleDestroy {
 
     if (this.store.config.NODE_ENV !== 'test') {
       throw new Error(
-        'Live browser collection requires SCRAPING_PROVIDER=stagehand (with STAGEHAND_ENABLED=true) or SCRAPING_PROVIDER=browser (with BROWSER_ENABLED=true); refusing silent fallback to sample fixtures.',
+        'Live collection requires SCRAPING_PROVIDER=apify (with APIFY_ACTOR_SERVICE_URL), SCRAPING_PROVIDER=stagehand (with STAGEHAND_ENABLED=true), or SCRAPING_PROVIDER=browser (with BROWSER_ENABLED=true); refusing silent fallback to sample fixtures.',
       );
     }
     // Test-only fixture fallback when no live browser configuration is present

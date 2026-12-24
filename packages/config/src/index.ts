@@ -70,7 +70,23 @@ export const EnvSchema = z.object({
   SUPABASE_JWT_SECRET: z.string().optional().default(''),
   DATABASE_URL: z.string().optional().default(''),
   REDIS_URL: z.string().default('redis://localhost:6379'),
-  SCRAPING_PROVIDER: z.enum(['fixture', 'browser', 'stagehand']).default('fixture'),
+  SCRAPING_PROVIDER: z.enum(['fixture', 'browser', 'stagehand', 'apify']).default('fixture'),
+  APIFY_ACTOR_SERVICE_URL: z.string().default(''),
+  APIFY_FLIPKART_ACTOR_ID: z.string().default('MgqDrxBkXJGDF4P7I'),
+  APIFY_AMAZON_ACTOR_ID: z.string().default('R8WeJwLuzLZ6g4Bkk'),
+  APIFY_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(15000),
+  APIFY_RUN_TIMEOUT_MS: z.coerce.number().int().positive().default(300000),
+  APIFY_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(1000),
+  APIFY_POLL_TIMEOUT_MS: z.coerce.number().int().positive().default(180000),
+  APIFY_MAX_DURATION_MS: z.coerce.number().int().positive().default(240000),
+  APIFY_MAX_REVIEWS_PER_PRODUCT: z.coerce.number().int().positive().default(100),
+  APIFY_MAX_PAGES_PER_RUN: z.coerce.number().int().positive().default(20),
+  APIFY_AMAZON_SORT: z.enum(['helpful', 'recent']).default('helpful'),
+  APIFY_API_TOKEN: z.string().default(''),
+  APIFY_TOKEN: z.string().default(''),
+  APIFY_PROXY_URL: z.string().default(''),
+  APIFY_FLIPKART_PROXY_URL: z.string().default(''),
+  APIFY_AMAZON_PROXY_URL: z.string().default(''),
   BROWSER_ENABLED: envBoolean(false),
   BROWSER_PROVIDER: z
     .enum(['local', 'cdp', 'browserbase', 'browser-use', 'firecrawl', 'mock'])
@@ -203,6 +219,28 @@ export function hasLiveSupabaseConfig(config: AppConfig): boolean {
   );
 }
 
+export function hasLiveApifyConfig(config: AppConfig): boolean {
+  if (config.SCRAPING_PROVIDER !== 'apify') {
+    return false;
+  }
+  if (!config.APIFY_FLIPKART_ACTOR_ID.trim() || !config.APIFY_AMAZON_ACTOR_ID.trim()) {
+    return false;
+  }
+  const rawUrl = config.APIFY_ACTOR_SERVICE_URL.trim();
+  if (!rawUrl) {
+    return false;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  return true;
+}
+
 export function hasLiveStagehandConfig(config: AppConfig): boolean {
   if (!config.STAGEHAND_ENABLED || config.SCRAPING_PROVIDER !== 'stagehand') {
     return false;
@@ -227,6 +265,12 @@ export function hasLiveBrowserConfig(config: AppConfig): boolean {
     return Boolean(config.FIRECRAWL_API_KEY);
   }
   return true;
+}
+
+export function hasLiveScrapingConfig(config: AppConfig): boolean {
+  return (
+    hasLiveApifyConfig(config) || hasLiveStagehandConfig(config) || hasLiveBrowserConfig(config)
+  );
 }
 
 export function hasLiveAIConfig(config: AppConfig): boolean {

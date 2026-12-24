@@ -1,4 +1,5 @@
 import { existsSync, readdirSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { StagehandRuntimeConfig } from './stagehand.config.js';
 
@@ -53,6 +54,40 @@ export function resolveLocalChromeExecutable(configuredPath?: string): string | 
       '/usr/bin/chromium',
       '/usr/bin/chromium-browser',
     );
+  }
+
+  // Playwright package revisions can differ across workspace installs; scan installed
+  // Chromium revisions in the standard Playwright cache directories.
+  const cacheDirs = new Set<string>();
+  if (process.env.PLAYWRIGHT_BROWSERS_PATH) cacheDirs.add(process.env.PLAYWRIGHT_BROWSERS_PATH);
+  if (process.env.XDG_CACHE_HOME) cacheDirs.add(join(process.env.XDG_CACHE_HOME, 'ms-playwright'));
+  cacheDirs.add(join(homedir(), '.cache', 'ms-playwright'));
+  for (const cacheDir of cacheDirs) {
+    try {
+      const revisions = readdirSync(cacheDir)
+        .filter((entry) => entry.startsWith('chromium-'))
+        .sort()
+        .reverse();
+      for (const revision of revisions) {
+        const base = join(cacheDir, revision);
+        if (process.platform === 'win32') {
+          staticCandidates.push(join(base, 'chrome-win64', 'chrome.exe'));
+          staticCandidates.push(join(base, 'chrome-win32', 'chrome.exe'));
+        } else if (process.platform === 'darwin') {
+          staticCandidates.push(
+            join(base, 'chrome-mac', 'Chromium.app', 'Contents', 'MacOS', 'Chromium'),
+          );
+          staticCandidates.push(
+            join(base, 'chrome-mac-arm64', 'Chromium.app', 'Contents', 'MacOS', 'Chromium'),
+          );
+        } else {
+          staticCandidates.push(join(base, 'chrome-linux64', 'chrome'));
+          staticCandidates.push(join(base, 'chrome-linux', 'chrome'));
+        }
+      }
+    } catch {
+      // Ignore missing/unreadable cache directories.
+    }
   }
 
   for (const candidate of staticCandidates) {

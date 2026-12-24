@@ -3,7 +3,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from '
 import { dirname, resolve } from 'node:path';
 import { Injectable } from '@nestjs/common';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { hasLiveSupabaseConfig, loadConfig, type AppConfig } from '@producttruth/config';
+import {
+  hasLiveApifyConfig,
+  hasLiveSupabaseConfig,
+  loadConfig,
+  type AppConfig,
+} from '@producttruth/config';
 import type { Database } from '@producttruth/database-types';
 import { createLocalDomainRepositories, type DomainRepositories } from './repositories';
 import { SupabasePersistenceRepository } from './supabase-persistence.repository';
@@ -89,6 +94,16 @@ function createInitialState(config: AppConfig): LocalDatabaseState {
         providerName: 'fixture',
         enabled: true,
         configJson: { mode: 'sample-only' },
+      },
+      {
+        providerType: 'scraping',
+        providerName: 'apify',
+        enabled: hasLiveApifyConfig(config),
+        configJson: {
+          actorServiceUrl: config.APIFY_ACTOR_SERVICE_URL,
+          flipkartActorId: config.APIFY_FLIPKART_ACTOR_ID,
+          amazonActorId: config.APIFY_AMAZON_ACTOR_ID,
+        },
       },
       {
         providerType: 'scraping',

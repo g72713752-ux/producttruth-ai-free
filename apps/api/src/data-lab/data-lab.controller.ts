@@ -16,6 +16,7 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { z } from 'zod';
+import { hasLiveApifyConfig } from '@producttruth/config';
 import { MarketplaceResolutionError, MarketplaceResolver } from '@producttruth/scraping-contracts';
 import { AuthGuard, CurrentUser } from '../auth/auth.guards';
 import { DataStoreService } from '../common/data-store.service';
@@ -95,8 +96,15 @@ export class DataLabController {
       browserProvider:
         this.store.config.SCRAPING_PROVIDER === 'browser'
           ? this.store.config.BROWSER_PROVIDER
-          : this.store.config.STAGEHAND_BROWSER_PROVIDER,
+          : this.store.config.SCRAPING_PROVIDER === 'apify'
+            ? null
+            : this.store.config.STAGEHAND_BROWSER_PROVIDER,
       stagehandEnabled: this.store.config.STAGEHAND_ENABLED,
+      apifyConfigured: hasLiveApifyConfig(this.store.config),
+      apifyActorServiceUrl:
+        this.store.config.SCRAPING_PROVIDER === 'apify'
+          ? this.store.config.APIFY_ACTOR_SERVICE_URL
+          : null,
     };
   }
 

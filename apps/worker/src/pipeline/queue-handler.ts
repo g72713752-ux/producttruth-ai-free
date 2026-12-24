@@ -4,6 +4,7 @@ import type { AppConfig } from '@producttruth/config';
 import type { StructuredLogger } from '@producttruth/logger';
 import { QUEUE_NAMES } from '@producttruth/shared-contracts';
 import type { WorkerBrowserModuleContext } from '../browser/browser.module.js';
+import type { StagehandModuleContext } from '../stagehand/index.js';
 import {
   executeAnalysisPipeline,
   isNonRetryablePipelineError,
@@ -27,6 +28,7 @@ export function createWorkerQueueHandler(params: {
   config: AppConfig;
   logger: StructuredLogger;
   browserModule: WorkerBrowserModuleContext | null;
+  stagehandModule?: StagehandModuleContext | null;
   supabaseBackend: IPipelineExecutionBackend | null;
 }): (queueName: string, job: Job) => Promise<unknown> {
   return async (queueName, job) => {
@@ -58,6 +60,11 @@ export function createWorkerQueueHandler(params: {
             }
             return params.browserModule;
           },
+          ...(params.stagehandModule
+            ? {
+                getStagehandModule: async () => params.stagehandModule!,
+              }
+            : {}),
         });
       } catch (error) {
         if (isNonRetryablePipelineError(error)) {

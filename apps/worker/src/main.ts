@@ -95,14 +95,25 @@ async function bootstrap() {
   }
 
   const browserModule =
-    config.BROWSER_ENABLED || config.SCRAPING_PROVIDER === 'browser'
+    config.SCRAPING_PROVIDER !== 'apify' &&
+    (config.BROWSER_ENABLED || config.SCRAPING_PROVIDER === 'browser')
       ? createWorkerBrowserModule(config, {
           supabase: supabaseBackend ? supabaseBackend.getClient() : null,
         })
       : null;
 
+  let stagehandModule: StagehandModuleContext | null = null;
+  if (config.SCRAPING_PROVIDER === 'stagehand' && config.STAGEHAND_ENABLED) {
+    const { createStagehandModule } = await import('./stagehand/index.js');
+    stagehandModule = createStagehandModule(config);
+  }
+
   const startedAt = new Date().toISOString();
-  const server = startWorkerHealthServer(config.WORKER_HEALTH_PORT, startedAt, browserModule);
+  const server = startWorkerHealthServer(
+    config.WORKER_HEALTH_PORT,
+    startedAt,
+    stagehandModule ?? browserModule,
+  );
 
   let runtime: WorkerRuntime | null = null;
   if (config.QUEUE_MODE === 'bullmq') {
@@ -113,6 +124,7 @@ async function bootstrap() {
         config,
         logger,
         browserModule,
+        stagehandModule,
         supabaseBackend,
       }),
     });
@@ -126,6 +138,9 @@ async function bootstrap() {
     stagehandEnabled: config.STAGEHAND_ENABLED,
     browserEnabled: config.BROWSER_ENABLED,
     browserProvider: config.BROWSER_PROVIDER,
+    scrapingProvider: config.SCRAPING_PROVIDER,
+    apifyConfigured:
+      config.SCRAPING_PROVIDER === 'apify' && Boolean(config.APIFY_ACTOR_SERVICE_URL),
   });
 
   const heartbeat = setInterval(() => {
@@ -147,6 +162,15 @@ async function bootstrap() {
           errorMessage: error instanceof Error ? error.message : String(error),
         });
       });
+    }
+    if (stagehandModule) {
+      await stagehandModule.sessionManager
+        .closeAllSessions('Worker shutdown')
+        .catch((error: unknown) => {
+          logger.warn('Failed to close Stagehand sessions during shutdown', {
+            errorMessage: error instanceof Error ? error.message : String(error),
+          });
+        });
     }
     server.close(() => {
       process.exit(0);

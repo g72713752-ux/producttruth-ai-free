@@ -117,6 +117,17 @@ export class SupabaseAdminUsersRepository
       },
       {
         provider_type: 'scraping' as const,
+        provider_name: 'apify',
+        enabled: this.config.SCRAPING_PROVIDER === 'apify',
+        config_json: {
+          actorServiceUrl: this.config.APIFY_ACTOR_SERVICE_URL,
+          flipkartActorId: this.config.APIFY_FLIPKART_ACTOR_ID,
+          amazonActorId: this.config.APIFY_AMAZON_ACTOR_ID,
+        },
+        updated_at: new Date().toISOString(),
+      },
+      {
+        provider_type: 'scraping' as const,
         provider_name: 'hermes-browser',
         enabled: this.config.SCRAPING_PROVIDER === 'browser',
         config_json: {
