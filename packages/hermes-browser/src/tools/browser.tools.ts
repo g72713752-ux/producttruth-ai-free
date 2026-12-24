@@ -708,55 +708,71 @@ export class HermesBrowserToolset {
       };
     }
 
-    const active = this.manager.getSessionForOwner(params.ownerId, params.session ?? 'default');
-    let currentOrigin = '';
-    if (active && !active.page.isClosed()) {
+    const sessionName = params.session ?? 'default';
+    const sessionKey = this.manager.buildSessionKey(params.ownerId, sessionName);
+    const readOrigin = (pageUrl: string): string => {
       try {
-        currentOrigin = new URL(active.page.url()).origin;
+        const origin = new URL(pageUrl).origin;
+        return origin && origin !== 'null' ? origin : '';
       } catch {
-        currentOrigin = '';
+        return '';
       }
-    }
-
-    if (params.action === 'list') {
-      const items = await this.vault.listItems(params.ownerId, currentOrigin || undefined);
-      return { success: true, items };
-    }
-
-    if (!active || !currentOrigin) {
-      return { success: false, error: 'No active browser page open for vault fill.' };
-    }
-    if (!params.handle) {
-      return { success: false, error: 'Vault handle is required for fill.' };
-    }
-
-    const resolved = await this.vault.resolveForFill({
-      ownerId: params.ownerId,
-      handle: params.handle,
-      currentOrigin,
-    });
-    if (!resolved.allowed || !resolved.fields) {
-      return {
-        success: false,
-        error: resolved.reason ?? 'Vault fill refused for current page origin.',
-      };
-    }
-
-    for (const secret of resolved.secretValuesToRedact ?? []) {
-      active.redactor.registerSecret(secret);
-    }
-
-    const filledFields: string[] = [];
-    for (const [selector, value] of Object.entries(resolved.fields)) {
-      await active.page.locator(selector).first().fill(value);
-      filledFields.push(selector);
-    }
-
-    return {
-      success: true,
-      kind: resolved.kind,
-      origin: resolved.origin,
-      filledFields,
     };
+
+    return this.manager.withSessionLock(sessionKey, async () => {
+      const active = this.manager.getSessionForOwner(params.ownerId, sessionName);
+      const currentOrigin = active && !active.page.isClosed() ? readOrigin(active.page.url()) : '';
+
+      if (params.action === 'list') {
+        const items = await this.vault!.listItems(params.ownerId, currentOrigin || undefined);
+        return { success: true, items };
+      }
+
+      if (!active || !currentOrigin) {
+        return { success: false, error: 'No active browser page open for vault fill.' };
+      }
+      if (!params.handle) {
+        return { success: false, error: 'Vault handle is required for fill.' };
+      }
+
+      const resolved = await this.vault!.resolveForFill({
+        ownerId: params.ownerId,
+        handle: params.handle,
+        currentOrigin,
+      });
+      if (!resolved.allowed || !resolved.fields) {
+        return {
+          success: false,
+          error: resolved.reason ?? 'Vault fill refused for current page origin.',
+        };
+      }
+
+      for (const secret of resolved.secretValuesToRedact ?? []) {
+        active.redactor.registerSecret(secret);
+      }
+
+      const filledFields: string[] = [];
+      for (const [selector, value] of Object.entries(resolved.fields)) {
+        if (active.page.isClosed()) {
+          return { success: false, error: 'Browser page closed during vault fill.', filledFields };
+        }
+        if (readOrigin(active.page.url()) !== resolved.origin) {
+          return {
+            success: false,
+            error: 'Page origin changed during vault fill; remaining fields were not filled.',
+            filledFields,
+          };
+        }
+        await active.page.locator(selector).first().fill(value);
+        filledFields.push(selector);
+      }
+
+      return {
+        success: true,
+        kind: resolved.kind,
+        origin: resolved.origin,
+        filledFields,
+      };
+    });
   }
 }

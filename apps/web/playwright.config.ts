@@ -34,7 +34,8 @@ export default defineConfig({
       reuseExistingServer: !process.env.CI,
       timeout: 60_000,
       env: {
-        NEXT_PUBLIC_API_URL: 'http://localhost:4000/api/v1',
+        NEXT_PUBLIC_API_URL: '/api/v1',
+        API_INTERNAL_URL: 'http://127.0.0.1:4000',
       },
     },
   ],

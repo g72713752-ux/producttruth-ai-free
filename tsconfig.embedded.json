@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "incremental": false,
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "paths": {
+      "@/*": ["./src/*"],
+      "@producttruth/worker/*": ["apps/worker/src/*"],
+      "@producttruth/*": ["packages/*/src/index.ts"]
+    }
+  },
+  "include": ["scripts/embedded-api.ts"]
+}

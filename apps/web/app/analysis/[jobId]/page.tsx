@@ -44,13 +44,13 @@ const STAGE_DESCRIPTIONS: Record<string, string> = {
   QUEUED: 'Waiting for background worker slot.',
   VALIDATING: 'Validating marketplace URL, product identity, and quotas.',
   SCRAPING:
-    'Collecting marketplace product metadata and verified review pages via Stagehand browser runtime.',
+    'Collecting marketplace product metadata and verified review pages via the configured browser runtime.',
   INGESTING: 'Persisting immutable raw review dataset snapshots.',
   NORMALIZING: 'Normalizing review ratings, timestamps, and metadata.',
   DEDUPLICATING: 'Computing duplicate and suspicious review pattern checks.',
   ANALYZING: 'Extracting sentiment, aspects, and evidence-backed summaries.',
   SCORING: 'Computing deterministic Truth Score v1.0.0 metrics.',
-  COMPLETED: 'Verified ProductTruth report ready.',
+  COMPLETED: 'Verified EMPIRIC report ready.',
 };
 
 export default function JobProgressPage() {
@@ -85,9 +85,13 @@ export default function JobProgressPage() {
   }, [jobId]);
 
   async function handleCancel() {
-    await apiFetch(`/jobs/${jobId}/cancel`, { method: 'POST' });
-    const updated = await apiFetch<JobDetail>(`/jobs/${jobId}`);
-    setJob(updated);
+    try {
+      await apiFetch(`/jobs/${jobId}/cancel`, { method: 'POST' });
+      const updated = await apiFetch<JobDetail>(`/jobs/${jobId}`);
+      setJob(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to cancel job');
+    }
   }
 
   const currentIdx = job ? PIPELINE_STAGES.indexOf(job.status) : 0;
@@ -194,7 +198,7 @@ export default function JobProgressPage() {
               )}
               {(job.status === 'COMPLETED' || job.status === 'PARTIAL') && job.productId && (
                 <Link href={`/products/${job.productId}`}>
-                  <Button>View ProductTruth Report</Button>
+                  <Button>View EMPIRIC Report</Button>
                 </Link>
               )}
               <span className="sr-only">Supported stages: {JOB_STATUSES.join(', ')}</span>

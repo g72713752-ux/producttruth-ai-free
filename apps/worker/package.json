@@ -9,6 +9,11 @@
       "types": "./dist/main.d.ts",
       "import": "./dist/main.js"
     },
+    "./runtime": {
+      "types": "./dist/runtime.d.ts",
+      "import": "./dist/runtime.js",
+      "require": "./dist/runtime.cjs"
+    },
     "./stagehand": {
       "types": "./dist/stagehand/index.d.ts",
       "import": "./dist/stagehand/index.js",
@@ -27,6 +32,9 @@
   },
   "typesVersions": {
     "*": {
+      "runtime": [
+        "./dist/runtime.d.ts"
+      ],
       "stagehand": [
         "./dist/stagehand/index.d.ts"
       ],
@@ -40,7 +48,7 @@
   },
   "scripts": {
     "dev": "tsx watch src/main.ts",
-    "build": "tsup src/main.ts src/stagehand/index.ts src/stagehand/diagnostics/run-diagnostics.cli.ts src/pipeline/index.ts src/browser/index.ts --format esm,cjs --dts --clean",
+    "build": "tsup src/main.ts src/runtime.ts src/stagehand/index.ts src/stagehand/diagnostics/run-diagnostics.cli.ts src/pipeline/index.ts src/browser/index.ts src/browser/diagnostics/run-diagnostics.cli.ts --format esm,cjs --dts --clean",
     "start": "node dist/main.js",
     "typecheck": "tsc --noEmit"
   },

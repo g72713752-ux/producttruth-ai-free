@@ -1,4 +1,8 @@
 import type {
+  AgentChatMessage,
+  AgentToolCall,
+  AgentTurnRequest,
+  AgentTurnResponse,
   AIProvider,
   AIProviderHealth,
   StructuredAIRequest,
@@ -22,10 +26,20 @@ export interface OpenAICompatibleOptions {
   fetchImpl?: typeof fetch;
 }
 
+interface OpenAIResponseToolCall {
+  id?: string;
+  type?: string;
+  function?: {
+    name?: string;
+    arguments?: string;
+  };
+}
+
 interface OpenAIChatCompletionResponse {
   choices?: Array<{
     message?: {
       content?: string | null;
+      tool_calls?: OpenAIResponseToolCall[];
     };
   }>;
   usage?: {
@@ -33,6 +47,30 @@ interface OpenAIChatCompletionResponse {
     completion_tokens?: number;
     total_tokens?: number;
   };
+}
+
+function toOpenAIMessages(messages: AgentChatMessage[]): Array<Record<string, unknown>> {
+  return messages.map((message) => {
+    if (message.role === 'assistant' && message.tool_calls?.length) {
+      return {
+        role: 'assistant',
+        content: message.content ?? null,
+        tool_calls: message.tool_calls.map((call) => ({
+          id: call.id,
+          type: 'function',
+          function: { name: call.function.name, arguments: call.function.arguments },
+        })),
+      };
+    }
+    if (message.role === 'tool') {
+      return {
+        role: 'tool',
+        tool_call_id: message.tool_call_id,
+        content: message.content ?? '',
+      };
+    }
+    return { role: message.role, content: message.content ?? '' };
+  });
 }
 
 function extractJsonText(raw: string): string {
@@ -170,6 +208,206 @@ export class OpenAICompatibleAIProvider implements AIProvider {
         ? 0
         : Math.round(((inputTokens * 0.00015 + outputTokens * 0.0006) / 1000) * 1e6) / 1e6,
       validationStatus: 'VALID',
+    };
+  }
+
+  async generateAgentTurn(request: AgentTurnRequest): Promise<AgentTurnResponse> {
+    if (!this.options.apiKey) {
+      throw new Error('OPENAI_API_KEY is not configured.');
+    }
+
+    const start = Date.now();
+    const requestBody: Record<string, unknown> = {
+      model: this.model,
+      temperature: request.temperature ?? 0,
+      max_tokens: request.maxTokens ?? 2048,
+      stream: true,
+      stream_options: { include_usage: true },
+      messages: toOpenAIMessages(request.messages),
+    };
+    if (request.tools.length > 0) {
+      requestBody.tools = request.tools;
+      requestBody.tool_choice = 'auto';
+    }
+    // OpenAI-compatible reasoning models (e.g. DeepSeek via TokenRouter) emit tool_calls
+    // reliably only when JSON response mode is not forced alongside tools.
+    if (request.responseFormat === 'json_object' && request.tools.length === 0) {
+      requestBody.response_format = { type: 'json_object' };
+    }
+    const effort =
+      this.options.reasoningEffort ??
+      (this.baseUrl.includes('tokenrouter') || this.model.includes('deepseek') ? 'low' : undefined);
+    if (effort) {
+      requestBody.reasoning_effort = effort;
+    }
+
+    let response: Response | null = null;
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (request.signal?.aborted) throw new Error('AI request cancelled.');
+      try {
+        response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${this.options.apiKey}`,
+          },
+          body: JSON.stringify(requestBody),
+          signal: request.signal ?? AbortSignal.timeout(this.timeoutMs),
+        });
+        if (response.ok || (response.status !== 429 && response.status < 500) || attempt === 1) {
+          break;
+        }
+      } catch (err) {
+        lastError = err;
+        const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err);
+        const transient = /timeout|abort|econnreset|fetch failed|network/i.test(msg);
+        if (!transient || attempt === 1) {
+          throw err;
+        }
+      }
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+
+    if (!response) {
+      throw lastError instanceof Error ? lastError : new Error('AI request failed.');
+    }
+    if (!response.ok) {
+      const errBody = await response.text().catch(() => '');
+      throw new Error(
+        `AI provider (${this.providerId}) HTTP ${response.status}: ${errBody.slice(0, 300)}`,
+      );
+    }
+
+    const contentType = response.headers.get('content-type') ?? '';
+    let content = '';
+    let rawToolCalls: OpenAIResponseToolCall[] = [];
+    let usage: OpenAIChatCompletionResponse['usage'];
+
+    if (!contentType.includes('text/event-stream')) {
+      // Defensive fallback for OpenAI-compatible servers that ignore `stream: true`.
+      const json = (await response.json()) as OpenAIChatCompletionResponse;
+      const message = json.choices?.[0]?.message;
+      content = message?.content ?? '';
+      rawToolCalls = message?.tool_calls ?? [];
+      usage = json.usage;
+      if (content) request.onContentDelta?.(content);
+    } else {
+      if (!response.body) {
+        throw new AIOutputValidationError('AI provider returned an empty stream.');
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      const pendingTools = new Map<
+        number,
+        { id: string; type: 'function'; function: { name: string; arguments: string } }
+      >();
+
+      const processLine = (line: string) => {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) return;
+        const data = trimmed.slice(5).trim();
+        if (!data || data === '[DONE]') return;
+        let parsed: {
+          choices?: Array<{
+            finish_reason?: string | null;
+            delta?: {
+              content?: string | null;
+              tool_calls?: Array<{
+                index?: number;
+                id?: string;
+                type?: string;
+                function?: { name?: string; arguments?: string };
+              }>;
+            };
+          }>;
+          usage?: OpenAIChatCompletionResponse['usage'];
+        };
+        try {
+          parsed = JSON.parse(data);
+        } catch {
+          return;
+        }
+        if (parsed.usage) usage = parsed.usage;
+        const delta = parsed.choices?.[0]?.delta;
+        if (!delta) return;
+        if (typeof delta.content === 'string' && delta.content.length > 0) {
+          content += delta.content;
+          request.onContentDelta?.(delta.content);
+        }
+        if (Array.isArray(delta.tool_calls)) {
+          for (const call of delta.tool_calls) {
+            const index = typeof call.index === 'number' ? call.index : 0;
+            let acc = pendingTools.get(index);
+            if (!acc) {
+              acc = { id: '', type: 'function', function: { name: '', arguments: '' } };
+              pendingTools.set(index, acc);
+            }
+            if (typeof call.id === 'string' && call.id) acc.id = call.id;
+            if (typeof call.function?.name === 'string' && call.function.name) {
+              acc.function.name += call.function.name;
+            }
+            if (typeof call.function?.arguments === 'string') {
+              acc.function.arguments += call.function.arguments;
+            }
+          }
+        }
+      };
+
+      try {
+        while (true) {
+          if (request.signal?.aborted) throw new Error('AI request cancelled.');
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let newlineIndex = buffer.indexOf('\n');
+          while (newlineIndex >= 0) {
+            const line = buffer.slice(0, newlineIndex).replace(/\r$/, '');
+            buffer = buffer.slice(newlineIndex + 1);
+            processLine(line);
+            newlineIndex = buffer.indexOf('\n');
+          }
+        }
+        buffer += decoder.decode();
+        if (buffer.trim()) processLine(buffer);
+      } finally {
+        reader.releaseLock();
+      }
+      rawToolCalls = [...pendingTools.entries()]
+        .sort(([left], [right]) => left - right)
+        .map(([, call]) => call);
+    }
+
+    const toolCalls: AgentToolCall[] = rawToolCalls
+      .filter((call) => typeof call.function?.name === 'string' && call.function.name.length > 0)
+      .map((call, index) => ({
+        id: call.id || `tool-${Date.now()}-${index}`,
+        type: 'function' as const,
+        function: {
+          name: call.function!.name!,
+          arguments: call.function!.arguments || '{}',
+        },
+      }));
+
+    if (!content && toolCalls.length === 0) {
+      throw new AIOutputValidationError('AI provider returned empty message content.');
+    }
+
+    const inputTokens = usage?.prompt_tokens ?? 0;
+    const outputTokens = usage?.completion_tokens ?? 0;
+    const totalTokens = usage?.total_tokens ?? inputTokens + outputTokens;
+
+    return {
+      providerId: this.providerId,
+      model: this.model,
+      content: content || null,
+      toolCalls,
+      durationMs: Math.max(1, Date.now() - start),
+      tokenUsage: { inputTokens, outputTokens, totalTokens },
+      estimatedCostUsd: this.model.includes('free')
+        ? 0
+        : Math.round(((inputTokens * 0.00015 + outputTokens * 0.0006) / 1000) * 1e6) / 1e6,
     };
   }
 

@@ -225,8 +225,12 @@ function maskValue(v: string): string {
   return v.length < 18 ? '[redacted]' : `${v.slice(0, 6)}...${v.slice(-4)}`;
 }
 
+function isBinaryDataUri(value: string): boolean {
+  return /^data:[^,]*;base64,/i.test(value);
+}
+
 export function redactTextForEgress(text: string): string {
-  if (!text || text.startsWith('data:')) return text;
+  if (!text || isBinaryDataUri(text)) return text;
   let out = text;
 
   for (const re of EGRESS_SECRET_PATTERNS) {
@@ -257,17 +261,27 @@ const TOKEN_SHAPE_RE = /[A-Za-z0-9_\-./+]{16,}/g;
 export function redactValuesForProvider<T>(value: T): T {
   const learnedTokens = new Set<string>();
 
-  const walk = (node: unknown, fn: (s: string) => string): unknown => {
+  const walk = (
+    node: unknown,
+    fn: (s: string) => string,
+    depth = 0,
+    seen = new WeakSet<object>(),
+  ): unknown => {
     if (typeof node === 'string') {
-      return !node || node.startsWith('data:') ? node : fn(node);
+      return !node || isBinaryDataUri(node) ? node : fn(node);
     }
+    if (depth >= 50) return '[truncated]';
     if (Array.isArray(node)) {
-      return node.map((item) => walk(item, fn));
+      if (seen.has(node)) return '[circular]';
+      seen.add(node);
+      return node.map((item) => walk(item, fn, depth + 1, seen));
     }
     if (node && typeof node === 'object') {
+      if (seen.has(node)) return '[circular]';
+      seen.add(node);
       const out: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-        out[k] = walk(v, fn);
+        out[k] = walk(v, fn, depth + 1, seen);
       }
       return out;
     }

@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import type { AuthUserContext } from '../common/data-store.types';
+import { SESSION_COOKIE, parseCookies } from './auth-cookies';
 import { AuthService } from './auth.service';
 
 export interface AuthenticatedRequest extends Request {
@@ -33,15 +34,20 @@ export class AuthGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
+    const cookieToken = parseCookies(request.headers.cookie)[SESSION_COOKIE]?.trim();
     const authHeader = request.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    const bearerToken =
+      authHeader && authHeader.startsWith('Bearer ')
+        ? authHeader.slice('Bearer '.length).trim()
+        : '';
+    const token = cookieToken || bearerToken;
+    if (!token) {
       throw new UnauthorizedException({
-        errorCode: 'AUTH_MISSING_BEARER',
-        message: 'Bearer authentication token is required.',
+        errorCode: 'AUTH_MISSING_SESSION',
+        message: 'Authentication requires a session cookie or bearer token.',
       });
     }
 
-    const token = authHeader.slice('Bearer '.length).trim();
     request.user = await this.authService.verifyAccessToken(token);
     return true;
   }

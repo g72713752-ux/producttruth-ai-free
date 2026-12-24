@@ -59,6 +59,16 @@ describe('Hermes Browser URL Policy, Redaction, Providers, and DSL Security', ()
     expect(BrowserUrlPolicy.evaluateSync('http://100.64.0.5/', policy).code).toBe(
       'PRIVATE_ADDRESS_BLOCKED',
     );
+    // IPv4-mapped/compatible IPv6 forms must not bypass metadata or private-address checks
+    expect(BrowserUrlPolicy.evaluateSync('http://[::ffff:169.254.169.254]/', policy).code).toBe(
+      'METADATA_BLOCKED',
+    );
+    expect(BrowserUrlPolicy.evaluateSync('http://[::ffff:127.0.0.1]/', policy).code).toBe(
+      'PRIVATE_ADDRESS_BLOCKED',
+    );
+    expect(
+      BrowserUrlPolicy.evaluateSync('http://[0:0:0:0:0:ffff:a9fe:a9fe]/', policy).allowed,
+    ).toBe(false);
     expect(BrowserUrlPolicy.evaluateSync('file:///etc/passwd', policy).code).toBe('UNSAFE_SCHEME');
     expect(BrowserUrlPolicy.evaluateSync('https://user:pass@amazon.in/', policy).code).toBe(
       'URL_EMBEDDED_CREDENTIALS',
@@ -90,6 +100,58 @@ describe('Hermes Browser URL Policy, Redaction, Providers, and DSL Security', ()
     );
     expect(dnsVerdict.allowed).toBe(false);
     expect(dnsVerdict.code).toBe('DNS_RESOLUTION_BLOCKED');
+
+    // DNS lookup failure must fail CLOSED (block the request)
+    const dnsFailureVerdict = await BrowserUrlPolicy.evaluateWithDns(
+      'https://unresolvable.example/',
+      policy,
+      async () => {
+        throw new Error('ENOTFOUND');
+      },
+    );
+    expect(dnsFailureVerdict.allowed).toBe(false);
+    expect(dnsFailureVerdict.code).toBe('DNS_RESOLUTION_BLOCKED');
+    expect(dnsFailureVerdict.reason).toContain('DNS resolution failed');
+
+    // Empty DNS answer set must also fail CLOSED
+    const emptyDnsVerdict = await BrowserUrlPolicy.evaluateWithDns(
+      'https://empty.example/',
+      policy,
+      async () => [] as never,
+    );
+    expect(emptyDnsVerdict.allowed).toBe(false);
+    expect(emptyDnsVerdict.code).toBe('DNS_RESOLUTION_BLOCKED');
+
+    // Resolved-address revalidation blocks private/metadata answers even for allowlisted hosts
+    const rebindingPolicy = {
+      ...policy,
+      websiteAllowlist: ['rebind.example'],
+      allowedOrigins: ['https://rebind.example'],
+    };
+    expect(
+      BrowserUrlPolicy.evaluateResolvedAddress(
+        '169.254.169.254',
+        'https://rebind.example/',
+        rebindingPolicy,
+      ).allowed,
+    ).toBe(false);
+    expect(
+      BrowserUrlPolicy.evaluateResolvedAddress('127.0.0.1', 'https://public.example/', policy)
+        .allowed,
+    ).toBe(false);
+    expect(
+      BrowserUrlPolicy.evaluateResolvedAddress('93.184.216.34', 'https://public.example/', policy)
+        .allowed,
+    ).toBe(true);
+    expect(
+      BrowserUrlPolicy.evaluateResolvedAddress('127.0.0.1', 'http://127.0.0.1:8080/', policy).code,
+    ).toBe('DNS_RESOLUTION_BLOCKED');
+    expect(
+      BrowserUrlPolicy.evaluateResolvedAddress('127.0.0.1', 'http://127.0.0.1:8080/', {
+        ...policy,
+        allowedOrigins: ['http://127.0.0.1:8080'],
+      }).allowed,
+    ).toBe(true);
   });
 
   it('redacts typed passwords, API keys, CDP tokens, and child environment secrets cleanly', () => {

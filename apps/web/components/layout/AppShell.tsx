@@ -4,13 +4,13 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
-  BarChart3,
   Bot,
-  Database,
   LayoutDashboard,
   LogOut,
   Menu,
+  MessageSquare,
   Moon,
+  Plus,
   Scale,
   SearchCheck,
   Settings,
@@ -20,16 +20,30 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { cn } from '@/lib/utils';
-import { Badge, Button } from '@/components/ui/primitives';
+import { Button } from '@/components/ui/primitives';
 
 const NAV_ITEMS = [
+  { href: '/assistant', label: 'Trust Agent', icon: Bot },
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/analyze', label: 'Analyze', icon: SearchCheck },
   { href: '/compare', label: 'Compare', icon: Scale },
-  { href: '/assistant', label: 'Assistant', icon: Bot },
-  { href: '/data-lab', label: 'Data Lab', icon: Database },
+  { href: '/reviews', label: 'Reviews', icon: MessageSquare },
   { href: '/settings', label: 'Settings', icon: Settings },
 ];
+
+function pageTitle(pathname: string) {
+  if (pathname === '/' || pathname.startsWith('/assistant')) return 'Trust Agent';
+  if (pathname.startsWith('/dashboard')) return 'Dashboard';
+  if (pathname.startsWith('/analyze')) return 'Analyze';
+  if (pathname.startsWith('/analysis')) return 'Analysis pipeline';
+  if (pathname.startsWith('/products')) return 'Product report';
+  if (pathname.startsWith('/compare')) return 'Compare';
+  if (pathname.startsWith('/reviews')) return 'Review archive';
+  if (pathname.startsWith('/settings')) return 'Account settings';
+  if (pathname.startsWith('/admin')) return 'Admin console';
+  if (pathname.startsWith('/overview')) return 'About EMPIRIC';
+  return 'Workspace';
+}
 
 export function AppShell({
   children,
@@ -45,30 +59,40 @@ export function AppShell({
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
 
+  async function handleLogout() {
+    await logout();
+    setMobileOpen(false);
+    router.push('/login');
+  }
+
   if (requireAuth && loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
-        <p className="text-sm text-slate-500">Verifying ProductTruth session...</p>
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+        <p className="text-sm">Verifying EMPIRIC session...</p>
       </div>
     );
   }
 
   if (requireAuth && !user) {
     return (
-      <div className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-6 text-center">
-        <BarChart3 className="mb-4 h-10 w-10 text-sky-600" />
-        <h1 className="text-xl font-semibold">Sign in required</h1>
-        <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-          Authenticate to access your ProductTruth intelligence workspace, saved reports, and Data
-          Lab quotas.
-        </p>
-        <div className="mt-6 flex gap-3">
-          <Link href="/login">
-            <Button>Sign In</Button>
-          </Link>
-          <Link href="/signup">
-            <Button variant="outline">Create Account</Button>
-          </Link>
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 dark:bg-slate-950">
+        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <span className="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-xl bg-sky-50 text-sky-600 dark:bg-sky-950 dark:text-sky-400">
+            <Bot className="h-6 w-6" />
+          </span>
+          <h1 className="text-xl font-semibold">Sign in required</h1>
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+            Authenticate to access your EMPIRIC intelligence workspace, saved reports, and Trust
+            Agent conversations.
+          </p>
+          <div className="mt-6 flex justify-center gap-3">
+            <Link href="/login">
+              <Button>Sign In</Button>
+            </Link>
+            <Link href="/signup">
+              <Button variant="outline">Create Account</Button>
+            </Link>
+          </div>
         </div>
       </div>
     );
@@ -76,150 +100,185 @@ export function AppShell({
 
   if (requireAdmin && user?.role !== 'admin') {
     return (
-      <div className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-6 text-center">
-        <ShieldAlert className="mb-4 h-10 w-10 text-red-600" />
-        <h1 className="text-xl font-semibold">Administrator Access Required</h1>
-        <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-          This console is restricted to authorized ProductTruth AI administrators.
-        </p>
-        <Link href="/dashboard" className="mt-6">
-          <Button variant="outline">Return to Dashboard</Button>
-        </Link>
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 dark:bg-slate-950">
+        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <ShieldAlert className="mx-auto mb-4 h-10 w-10 text-red-600" />
+          <h1 className="text-xl font-semibold">Administrator Access Required</h1>
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+            This console is restricted to authorized EMPIRIC administrators.
+          </p>
+          <Link href="/dashboard" className="mt-6 inline-flex">
+            <Button variant="outline">Return to Dashboard</Button>
+          </Link>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6">
-          <div className="flex items-center gap-6">
-            <Link href={user ? '/dashboard' : '/'} className="flex items-center gap-2 font-bold">
-              <img src="/mark.svg" alt="" width="28" />
-              <span>ProductTruth AI</span>
-            </Link>
-            <nav className="hidden items-center gap-1 xl:flex" aria-label="Primary navigation">
-              {NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    className={cn(
-                      'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors',
-                      active
-                        ? 'bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-200'
-                        : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800',
-                    )}
-                  >
-                    <Icon className="h-4 w-4" />
-                    {item.label}
-                  </Link>
-                );
-              })}
-              {user?.role === 'admin' && (
-                <Link
-                  href="/admin/overview"
-                  className={cn(
-                    'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium',
-                    pathname.startsWith('/admin')
-                      ? 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200'
-                      : 'text-amber-700 hover:bg-amber-50 dark:text-amber-400',
-                  )}
-                >
-                  <ShieldAlert className="h-4 w-4" />
-                  Admin
-                </Link>
-              )}
-            </nav>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" size="sm" onClick={toggleTheme} aria-label="Toggle color theme">
-              {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
-            </Button>
-            {user ? (
-              <div className="hidden items-center gap-2 sm:flex">
-                <Badge
-                  className="max-w-36 truncate block"
-                  tone={user.role === 'admin' ? 'warning' : 'info'}
-                >
-                  {user.email}
-                </Badge>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    logout();
-                    router.push('/login');
-                  }}
-                >
-                  <LogOut className="h-4 w-4" />
-                  Logout
-                </Button>
-              </div>
-            ) : (
-              <div className="hidden items-center gap-2 sm:flex">
-                <Link href="/login">
-                  <Button variant="ghost" size="sm">
-                    Login
-                  </Button>
-                </Link>
-                <Link href="/signup">
-                  <Button size="sm">Get started</Button>
-                </Link>
-              </div>
-            )}
-            <Button
-              variant="ghost"
-              size="sm"
-              className="xl:hidden"
-              onClick={() => setMobileOpen((o) => !o)}
-              aria-label="Toggle menu"
-            >
-              {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-            </Button>
-          </div>
+    <div className="flex h-dvh overflow-hidden bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+      {mobileOpen && (
+        <button
+          className="fixed inset-0 z-40 bg-black/40 lg:hidden"
+          aria-label="Close navigation"
+          onClick={() => setMobileOpen(false)}
+        />
+      )}
+      <aside
+        className={cn(
+          'fixed inset-y-0 left-0 z-50 flex w-[277px] flex-col overflow-y-auto border-r border-slate-200 bg-slate-50 px-4 pb-4 transition-transform lg:static lg:z-auto lg:w-[clamp(244px,19vw,280px)] lg:shrink-0 lg:translate-x-0 dark:border-slate-800 dark:bg-slate-950',
+          mobileOpen ? 'translate-x-0' : '-translate-x-full',
+        )}
+      >
+        <div className="flex items-center gap-2.5 px-2 pb-7 pt-6 text-[21px] font-bold tracking-[0.035em]">
+          <Link href="/" className="flex items-center gap-2.5">
+            <img src="/mark.svg" alt="" width="28" height="31" />
+            <span>EMPIRIC</span>
+          </Link>
+          <button
+            title="Close navigation"
+            className="ml-auto text-slate-500 hover:text-sky-600 lg:hidden dark:text-slate-400"
+            onClick={() => setMobileOpen(false)}
+          >
+            <X size={18} />
+          </button>
         </div>
 
-        {mobileOpen && (
-          <div className="border-t border-slate-200 bg-white px-4 py-3 xl:hidden dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex flex-col gap-1">
-              {NAV_ITEMS.map((item) => (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  onClick={() => setMobileOpen(false)}
-                  className="rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  {item.label}
-                </Link>
-              ))}
-              {user?.role === 'admin' && (
-                <Link className="px-3 py-2 text-sm font-medium" href="/admin/overview">
-                  Admin
-                </Link>
-              )}
-              {user && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    logout();
-                    setMobileOpen(false);
-                    router.push('/login');
-                  }}
-                  className="rounded-lg px-3 py-2 text-left text-sm font-medium text-red-600"
-                >
-                  Logout ({user.email})
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-      </header>
+        <Link
+          href="/analyze"
+          onClick={() => setMobileOpen(false)}
+          className="flex min-h-11 items-center justify-center gap-2.5 rounded-[10px] bg-sky-500 px-3.5 py-3 text-sm font-medium text-white shadow-sm transition-colors hover:bg-sky-600 hover:text-white"
+        >
+          <Plus className="h-[19px] w-[19px]" />
+          New analysis
+        </Link>
 
-      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">{children}</main>
+        <h4 className="mx-3 mb-2.5 mt-7 flex text-[11px] font-semibold uppercase tracking-[0.085em] text-slate-400 dark:text-slate-500">
+          Workspace
+        </h4>
+        <nav className="flex flex-col gap-1" aria-label="Primary navigation">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active =
+              item.href === '/assistant'
+                ? pathname === '/' || pathname === '/assistant'
+                : pathname === item.href || pathname.startsWith(`${item.href}/`);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={() => setMobileOpen(false)}
+                className={cn(
+                  'flex min-h-[42px] items-center gap-3 rounded-[9px] px-3 py-2.5 text-sm transition-colors',
+                  active
+                    ? 'bg-sky-50 font-semibold text-sky-600 dark:bg-sky-950 dark:text-sky-400'
+                    : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100',
+                )}
+              >
+                <Icon className="h-[18px] w-[18px] stroke-[1.8]" />
+                {item.label}
+              </Link>
+            );
+          })}
+          {user?.role === 'admin' && (
+            <Link
+              href="/admin/overview"
+              onClick={() => setMobileOpen(false)}
+              className={cn(
+                'flex min-h-[42px] items-center gap-3 rounded-[9px] px-3 py-2.5 text-sm transition-colors',
+                pathname.startsWith('/admin')
+                  ? 'bg-sky-50 font-semibold text-sky-600 dark:bg-sky-950 dark:text-sky-400'
+                  : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100',
+              )}
+            >
+              <ShieldAlert className="h-[18px] w-[18px] stroke-[1.8]" />
+              Admin
+            </Link>
+          )}
+        </nav>
+
+        <div className="mt-auto border-t border-slate-200 pt-4 dark:border-slate-800">
+          {user ? (
+            <>
+              <div className="flex items-center gap-3 px-1 py-2">
+                <b className="grid h-9 w-9 place-items-center rounded-full bg-sky-100 text-sm font-semibold text-sky-700 dark:bg-sky-950 dark:text-sky-300">
+                  {user.email[0]?.toUpperCase() || 'U'}
+                </b>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13.5px] font-medium">
+                    {user.email.split('@')[0]}
+                  </span>
+                  <small className="block truncate text-xs font-normal text-slate-500 dark:text-slate-400">
+                    {user.email}
+                  </small>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                className="mt-2 flex w-full items-center gap-2.5 rounded-[9px] px-3 py-2.5 text-sm text-slate-600 transition-colors hover:bg-slate-100 hover:text-sky-600 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <LogOut className="h-[18px] w-[18px]" />
+                Logout
+              </button>
+            </>
+          ) : (
+            <div className="flex flex-col gap-2 px-1">
+              <Link href="/login">
+                <Button variant="ghost" size="sm" className="w-full">
+                  Login
+                </Button>
+              </Link>
+              <Link href="/signup">
+                <Button size="sm" className="w-full">
+                  Get started
+                </Button>
+              </Link>
+            </div>
+          )}
+        </div>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <header className="flex h-[72px] flex-none items-center gap-3 border-b border-slate-200/70 bg-white px-5 sm:px-8 dark:border-slate-800 dark:bg-slate-900">
+          <button
+            className="grid h-9 w-9 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 lg:hidden dark:text-slate-300 dark:hover:bg-slate-800"
+            onClick={() => setMobileOpen(true)}
+            aria-label="Toggle navigation"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+          <strong className="truncate text-[15px] font-semibold">{pageTitle(pathname)}</strong>
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11.5px] font-medium text-emerald-600 dark:bg-emerald-950 dark:text-emerald-300">
+            <i className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            Ready
+          </span>
+          <div className="ml-auto flex items-center gap-3">
+            {user && (
+              <span className="hidden max-w-44 truncate text-xs text-slate-500 sm:inline dark:text-slate-400">
+                {user.email}
+              </span>
+            )}
+            <button
+              type="button"
+              className="border-l border-slate-200 pl-4 text-slate-500 transition-colors hover:text-sky-600 dark:border-slate-800 dark:text-slate-400"
+              onClick={toggleTheme}
+              aria-label="Toggle color theme"
+              title="Toggle theme"
+            >
+              {theme === 'light' ? (
+                <Moon className="h-[18px] w-[18px]" />
+              ) : (
+                <Sun className="h-[18px] w-[18px]" />
+              )}
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 overflow-y-auto">
+          <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6">{children}</div>
+        </main>
+      </div>
     </div>
   );
 }

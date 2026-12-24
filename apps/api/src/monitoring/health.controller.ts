@@ -1,7 +1,12 @@
 import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { loadConfig, hasLiveStagehandConfig, hasLiveSupabaseConfig } from '@producttruth/config';
-import { pingWorkerRedis } from '@producttruth/worker';
+import {
+  loadConfig,
+  hasLiveBrowserConfig,
+  hasLiveStagehandConfig,
+  hasLiveSupabaseConfig,
+} from '@producttruth/config';
+import { pingWorkerRedis } from '@producttruth/worker/runtime';
 import { DataStoreService } from '../common/data-store.service';
 
 @ApiTags('health')
@@ -19,9 +24,13 @@ export class HealthController {
       persistenceMode: config.PERSISTENCE_MODE,
       queueMode: config.QUEUE_MODE,
       scrapingProvider: config.SCRAPING_PROVIDER,
-      browserProvider: config.STAGEHAND_BROWSER_PROVIDER,
+      browserProvider:
+        config.SCRAPING_PROVIDER === 'browser'
+          ? config.BROWSER_PROVIDER
+          : config.STAGEHAND_BROWSER_PROVIDER,
       stagehandEnabled: config.STAGEHAND_ENABLED,
       stagehandConfigured: hasLiveStagehandConfig(config),
+      browserConfigured: hasLiveBrowserConfig(config),
       aiProvider: config.AI_PROVIDER,
       supabaseConfigured: hasLiveSupabaseConfig(config),
       timestamp: new Date().toISOString(),
@@ -87,9 +96,13 @@ export class HealthController {
       persistenceMode: config.PERSISTENCE_MODE,
       queueMode: config.QUEUE_MODE,
       scrapingProvider: config.SCRAPING_PROVIDER,
-      browserProvider: config.STAGEHAND_BROWSER_PROVIDER,
+      browserProvider:
+        config.SCRAPING_PROVIDER === 'browser'
+          ? config.BROWSER_PROVIDER
+          : config.STAGEHAND_BROWSER_PROVIDER,
       stagehandEnabled: config.STAGEHAND_ENABLED,
       stagehandConfigured: hasLiveStagehandConfig(config),
+      browserConfigured: hasLiveBrowserConfig(config),
       aiProvider: config.AI_PROVIDER,
       supabaseConfigured: hasLiveSupabaseConfig(config),
       redisReady,

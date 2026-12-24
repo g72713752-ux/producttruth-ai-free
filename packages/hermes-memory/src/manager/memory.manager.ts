@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { WriteApprovalStore } from '../approval/write-approval.store.js';
-import { buildMemoryContextBlock } from '../context/memory.context.js';
+import { buildMemoryContextBlock, fenceRecalledContext } from '../context/memory.context.js';
 import { redactTextForEgress, redactValuesForProvider } from '../security/threat-scanner.js';
 import { MemoryStore } from '../store/memory.store.js';
 import type {
@@ -124,6 +124,7 @@ export class MemoryManager {
 
     if (this.externalProvider) {
       if (!this.externalProvider.isAvailable()) {
+        this.externalHealthy = false;
         this.notifyUnavailableOnce(
           this.externalProvider.name,
           `External memory provider "${this.externalProvider.displayName}" is not configured or unavailable; built-in memory remains active.`,
@@ -134,7 +135,12 @@ export class MemoryManager {
             ownerId: this.ownerId,
             profileId: this.profileId,
             sessionId,
-            storageDir: join(this.store.memoryDir, 'providers', this.externalProvider.name),
+            storageDir: join(
+              this.store.memoryDir,
+              'providers',
+              this.externalProvider.name.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 64) ||
+                'provider',
+            ),
             resumed: opts?.resumed,
             messageCount: opts?.messageCount,
             onNotice: this.onNotice,
@@ -188,21 +194,34 @@ export class MemoryManager {
     const scrubbedQuery = redactTextForEgress(query);
     const start = Date.now();
     this.gate.inFlight++;
+    const timeoutMs = this.prefetchTimeoutMs;
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+    const providerPromise = this.externalProvider.prefetch(scrubbedQuery, sessionId);
+    // Only release the in-flight slot when the provider call actually settles.
+    const trackedProvider = providerPromise.finally(() => {
+      this.gate.inFlight = Math.max(0, this.gate.inFlight - 1);
+    });
     try {
       const recalled = await Promise.race([
-        this.externalProvider.prefetch(scrubbedQuery, sessionId),
-        new Promise<null>((resolveTimeout) =>
-          setTimeout(() => resolveTimeout(null), this.prefetchTimeoutMs),
-        ),
+        trackedProvider,
+        new Promise<null>((resolveTimeout) => {
+          timeoutHandle = setTimeout(() => resolveTimeout(null), timeoutMs);
+        }),
       ]);
-      if (Date.now() - start > STUCK_CALL_DEADLINE_MS) {
+      const elapsed = Date.now() - start;
+      const timedOut = recalled === null && elapsed >= timeoutMs;
+      if (timedOut || elapsed > STUCK_CALL_DEADLINE_MS) {
         this.gate.overdueStuck++;
+        if (this.gate.overdueStuck >= MAX_STUCK_CALLS) {
+          this.gate.circuitClosedUntil = Date.now() + PROBE_INTERVAL_MS;
+        }
       } else {
         this.gate.lastSuccessAt = Date.now();
         this.gate.overdueStuck = 0;
       }
-      this.lastPrefetchResult = recalled ? recalled : null;
-      return recalled ? buildMemoryContextBlock([recalled]) : '';
+      const safeRecalled = recalled ? fenceRecalledContext(recalled) : null;
+      this.lastPrefetchResult = safeRecalled;
+      return safeRecalled ? buildMemoryContextBlock([safeRecalled]) : '';
     } catch (err) {
       this.gate.overdueStuck++;
       if (this.gate.overdueStuck >= MAX_STUCK_CALLS) {
@@ -214,7 +233,7 @@ export class MemoryManager {
       );
       return '';
     } finally {
-      this.gate.inFlight = Math.max(0, this.gate.inFlight - 1);
+      if (timeoutHandle) clearTimeout(timeoutHandle);
     }
   }
 
@@ -227,11 +246,15 @@ export class MemoryManager {
 
   async consumeQueuedPrefetch(): Promise<string> {
     if (this.pendingPrefetch) {
-      const res = await this.pendingPrefetch.catch(() => '');
+      const pending = this.pendingPrefetch;
       this.pendingPrefetch = null;
+      const res = await pending.catch(() => '');
+      this.lastPrefetchResult = null;
       return res ?? '';
     }
-    return this.lastPrefetchResult ? buildMemoryContextBlock([this.lastPrefetchResult]) : '';
+    const last = this.lastPrefetchResult;
+    this.lastPrefetchResult = null;
+    return last ? buildMemoryContextBlock([fenceRecalledContext(last)]) : '';
   }
 
   getRecallStatus(): RecallStatus | null {

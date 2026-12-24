@@ -20,8 +20,13 @@ export default function ProductReportPage() {
   }, [params.productId]);
 
   async function handleSave() {
-    await apiFetch(`/products/${params.productId}/save`, { method: 'POST' });
-    setNotice('Product saved to your dashboard.');
+    setError(null);
+    try {
+      await apiFetch(`/products/${params.productId}/save`, { method: 'POST' });
+      setNotice('Product saved to your dashboard.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save product.');
+    }
   }
 
   return (

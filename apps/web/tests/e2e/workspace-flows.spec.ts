@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
-test.describe('ProductTruth AI Workspace Persistence & Isolation E2E', () => {
-  test('supports profile settings, product comparison, grounded assistant, and Data Lab export', async ({
+test.describe('EMPIRIC Workspace Persistence & Isolation E2E', () => {
+  test('supports profile settings, product comparison, and grounded assistant', async ({
     page,
   }) => {
     const uniqueEmail = `e2e-ws-${Date.now()}@example.com`;
@@ -44,7 +44,7 @@ test.describe('ProductTruth AI Workspace Persistence & Isolation E2E', () => {
     // 4. Grounded AI Assistant (removed raw bottom Hermes cards; integrated agent memory + SSE chat)
     await page.goto('/assistant');
     await expect(
-      page.getByRole('heading', { name: 'Evidence-Grounded Shopping Assistant' }),
+      page.getByRole('heading', { name: 'EMPIRIC Trust Intelligence Agent' }),
     ).toBeVisible();
     await expect(page.getByText('Hermes Agent Memory & Preferences')).toHaveCount(0);
     await expect(page.getByText('Past Conversation Search (session_search)')).toHaveCount(0);
@@ -56,7 +56,7 @@ test.describe('ProductTruth AI Workspace Persistence & Isolation E2E', () => {
     await page.fill('input[placeholder*="Ask"]', 'How is the battery life?');
     await page.click('button[type="submit"]');
     await expect(
-      page.getByText(/Insufficient Evidence Notice|Verified Review Citations:/i).first(),
+      page.getByText(/Insufficient evidence|Verified supporting records/i).first(),
     ).toBeVisible({
       timeout: 15_000,
     });
@@ -67,9 +67,17 @@ test.describe('ProductTruth AI Workspace Persistence & Isolation E2E', () => {
       'Remember I prefer matte display and USB-C charging.',
     );
     await page.click('button[type="submit"]');
-    await expect(page.getByText(/memory: Updated user store/i).first()).toBeVisible({
+    await expect(
+      page.getByText(/Related actions completed:.*Updated user store/i).first(),
+    ).toBeVisible({
       timeout: 15_000,
     });
+
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Research history' })).toBeVisible();
+    await page.getByRole('button', { name: /How is the battery life/i }).click();
+    await expect(page.getByText(/Sources searched: amazon, flipkart/i).first()).toBeVisible();
+    await expect(page.getByText('How is the battery life?').first()).toBeVisible();
 
     // 5. Account Settings PATCH /users/me + Saved Assistant Memory management
     await page.goto('/settings');

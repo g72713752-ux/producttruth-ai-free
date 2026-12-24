@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { Injectable } from '@nestjs/common';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
@@ -166,7 +166,7 @@ export class DataStoreService {
           const loaded = JSON.parse(readFileSync(this.stateFilePath, 'utf8')) as LocalDatabaseState;
           this.memoryState = { ...createInitialState(this.config), ...loaded };
         } catch {
-          this.persistLocalState();
+          throw new Error('Existing local state could not be read. Restore it before startup.');
         }
       } else if (this.stateFilePath) {
         this.persistLocalState();
@@ -203,7 +203,7 @@ export class DataStoreService {
         const raw = readFileSync(this.stateFilePath, 'utf8');
         this.memoryState = JSON.parse(raw) as LocalDatabaseState;
       } catch {
-        // Fallback to in-memory state if concurrent read collided
+        throw new Error('Local state unavailable; refusing stale writes.');
       }
     }
     return this.memoryState;
@@ -231,10 +231,12 @@ export class DataStoreService {
   private persistLocalState(): void {
     if (!this.stateFilePath) return;
     mkdirSync(dirname(this.stateFilePath), { recursive: true });
-    writeFileSync(this.stateFilePath, JSON.stringify(this.memoryState, null, 2), {
+    const temporary = this.stateFilePath + '.' + randomUUID();
+    writeFileSync(temporary, JSON.stringify(this.memoryState, null, 2), {
       encoding: 'utf8',
       mode: 0o600,
     });
+    renameSync(temporary, this.stateFilePath);
   }
 
   private assertLocalMemoryMode(): void {

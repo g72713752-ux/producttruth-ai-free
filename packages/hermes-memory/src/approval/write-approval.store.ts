@@ -1,24 +1,30 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import type { MemoryStore } from '../store/memory.store.js';
 import type { MemoryToolResponse, PendingMemoryWriteRecord } from '../types.js';
 
 function safeSeg(raw: string): string {
-  return raw.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80) || 'default';
+  const segment = raw.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80) || 'default';
+  return segment === '.' || segment === '..' ? segment.replace(/\./g, '_') : segment;
 }
 
 export class WriteApprovalStore {
   private readonly filePath: string;
 
   constructor(params: { dataDir: string; ownerId: string; profileId?: string }) {
-    this.filePath = resolve(
-      params.dataDir,
+    const baseDir = resolve(params.dataDir);
+    const filePath = resolve(
+      baseDir,
       safeSeg(params.ownerId),
       safeSeg(params.profileId ?? 'default'),
       'memories',
       'pending_approvals.json',
     );
+    if (!filePath.startsWith(`${baseDir}${sep}`)) {
+      throw new Error('Invalid approval storage path: resolved path escapes dataDir.');
+    }
+    this.filePath = filePath;
   }
 
   private readAll(): PendingMemoryWriteRecord[] {

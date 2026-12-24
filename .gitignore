@@ -21,3 +21,6 @@ supabase/.temp
 Thumbs.db
 
 /next-env.d.ts
+
+__pycache__/
+*.pyc

@@ -555,6 +555,26 @@ export type Database = {
         Args: { check_user_id?: string };
         Returns: boolean;
       };
+      upsert_reviews_idempotently: {
+        Args: { p_product_listing_id: string; p_rows: Json };
+        Returns: {
+          candidate_id: string;
+          review_id: string;
+          inserted: boolean;
+        }[];
+      };
+      record_live_usage: {
+        Args: {
+          p_user_id: string;
+          p_analysis_job_id: string;
+          p_provider: string;
+          p_reviews_count: number;
+          p_estimated_cost_usd: number;
+          p_actual_cost_usd: number | null;
+          p_usage_date: string;
+        };
+        Returns: boolean;
+      };
     };
     Enums: Record<string, never>;
     CompositeTypes: Record<string, never>;

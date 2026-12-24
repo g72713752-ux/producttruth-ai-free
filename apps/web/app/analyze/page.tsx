@@ -23,8 +23,8 @@ export default function AnalyzePage() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [live, setLive] = useState<boolean | null>(null);
   useEffect(() => {
-    apiFetch<{ stagehandConfigured: boolean }>('/health')
-      .then((r) => setLive(r.stagehandConfigured))
+    apiFetch<{ stagehandConfigured: boolean; browserConfigured?: boolean }>('/health')
+      .then((r) => setLive(r.stagehandConfigured || Boolean(r.browserConfigured)))
       .catch(() => setLive(false));
   }, []);
   const [submitting, setSubmitting] = useState(false);
@@ -134,9 +134,7 @@ export default function AnalyzePage() {
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
                 >
                   <option value="sample">Sample Mode (Labeled Fixtures — No Live Browser)</option>
-                  <option value="standard">
-                    Live Browser Collection (Stagehand — Quota Protected)
-                  </option>
+                  <option value="standard">Live Browser Collection (Quota Protected)</option>
                 </select>
               </div>
 
@@ -210,7 +208,7 @@ export default function AnalyzePage() {
               className="w-full"
               disabled={submitting || !resolved || (mode === 'standard' && !live)}
             >
-              {submitting ? 'Starting Pipeline...' : 'Start ProductTruth Analysis'}
+              {submitting ? 'Starting Pipeline...' : 'Start EMPIRIC Analysis'}
             </Button>
           </form>
         </Card>

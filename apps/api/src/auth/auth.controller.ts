@@ -1,10 +1,28 @@
 import { createClient } from '@supabase/supabase-js';
-import { BadRequestException, Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import type { Request, Response } from 'express';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Post,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import { DataStoreService } from '../common/data-store.service';
 import type { AuthUserContext } from '../common/data-store.types';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
+import {
+  CSRF_COOKIE,
+  clearSessionCookies,
+  isValidCsrfToken,
+  parseCookies,
+  setCsrfCookie,
+  setSessionCookies,
+} from './auth-cookies';
 import { AuthGuard, CurrentUser } from './auth.guards';
 import { AuthService } from './auth.service';
 
@@ -80,11 +98,49 @@ export class AuthController {
     return { updated: true };
   }
 
+  @Get('csrf')
+  @ApiOperation({ summary: 'Issue or return the CSRF double-submit token cookie' })
+  csrf(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    res.setHeader('Cache-Control', 'no-store');
+    const existing = parseCookies(req.headers.cookie)[CSRF_COOKIE];
+    const csrfToken = isValidCsrfToken(existing)
+      ? existing
+      : setCsrfCookie(req, res, this.store.config);
+    if (isValidCsrfToken(existing)) {
+      setCsrfCookie(req, res, this.store.config, existing);
+    }
+    return { csrfToken };
+  }
+
+  @Post('logout')
+  @ApiOperation({ summary: 'Clear the session cookie and end the browser session' })
+  logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    res.setHeader('Cache-Control', 'no-store');
+    clearSessionCookies(req, res, this.store.config);
+    return { success: true };
+  }
+
+  @Post('guest')
+  guest(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    if (this.store.isSupabaseMode)
+      throw new BadRequestException('Please sign in to start research.');
+    const result = this.authService.localSignUp({
+      email: `${crypto.randomUUID()}@guest.invalid`,
+      password: crypto.randomUUID(),
+      fullName: 'Guest',
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    setSessionCookies(req, res, this.store.config, result.accessToken);
+    return result;
+  }
   @Post('local/signup')
   async localSignUp(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
     @Body(new ZodValidationPipe(LocalAuthCredentialsSchema))
     body: z.infer<typeof LocalAuthCredentialsSchema>,
   ) {
+    res.setHeader('Cache-Control', 'no-store');
     if (this.store.isSupabaseMode) {
       const { data, error } = await this.provider().auth.signUp({
         email: body.email,
@@ -94,19 +150,26 @@ export class AuthController {
       if (error) throw new BadRequestException(error.message);
       if (!data.session) return { confirmationRequired: true };
       const accessToken = data.session.access_token;
-      return { accessToken, user: await this.authService.verifyAccessToken(accessToken) };
+      const result = { accessToken, user: await this.authService.verifyAccessToken(accessToken) };
+      setSessionCookies(req, res, this.store.config, accessToken);
+      return result;
     }
-    return this.authService.localSignUp(body);
+    const result = this.authService.localSignUp(body);
+    setSessionCookies(req, res, this.store.config, result.accessToken);
+    return result;
   }
 
   @Post('local/login')
   async localLogin(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
     @Body(new ZodValidationPipe(LocalAuthCredentialsSchema.omit({ fullName: true })))
     body: {
       email: string;
       password: string;
     },
   ) {
+    res.setHeader('Cache-Control', 'no-store');
     if (this.store.isSupabaseMode) {
       const { data, error } = await this.provider().auth.signInWithPassword(body);
       if (error || !data.session)
@@ -114,9 +177,13 @@ export class AuthController {
           'Check your email and password and confirm your email before signing in.',
         );
       const accessToken = data.session.access_token;
-      return { accessToken, user: await this.authService.verifyAccessToken(accessToken) };
+      const result = { accessToken, user: await this.authService.verifyAccessToken(accessToken) };
+      setSessionCookies(req, res, this.store.config, accessToken);
+      return result;
     }
-    return this.authService.localLogin(body);
+    const result = this.authService.localLogin(body);
+    setSessionCookies(req, res, this.store.config, result.accessToken);
+    return result;
   }
 
   @Get('me')

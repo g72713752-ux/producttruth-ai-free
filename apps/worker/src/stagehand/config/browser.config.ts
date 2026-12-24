@@ -10,7 +10,7 @@ export function resolveLocalChromeExecutable(configuredPath?: string): string | 
     return configuredPath;
   }
 
-  const envPath = process.env.CHROME_EXECUTABLE_PATH;
+  const envPath = process.env.CHROME_EXECUTABLE_PATH || process.env.BROWSER_EXECUTABLE_PATH;
   if (envPath && envPath.trim().length > 0) {
     if (!existsSync(envPath)) {
       throw new Error(`Configured CHROME_EXECUTABLE_PATH does not exist: ${envPath}`);
@@ -64,6 +64,12 @@ export function resolveLocalChromeExecutable(configuredPath?: string): string | 
   return undefined;
 }
 
+function needsSandboxBypass(): boolean {
+  if (typeof process.getuid === 'function' && process.getuid() === 0) return true;
+  if (existsSync('/.dockerenv')) return true;
+  return false;
+}
+
 export function buildLocalBrowserLaunchOptions(config: StagehandRuntimeConfig) {
   const executablePath = resolveLocalChromeExecutable(config.chromeExecutablePath);
   return {
@@ -72,6 +78,11 @@ export function buildLocalBrowserLaunchOptions(config: StagehandRuntimeConfig) {
     viewport: { width: 1366, height: 900 },
     locale: 'en-IN',
     ignoreHTTPSErrors: false,
-    args: ['--disable-dev-shm-usage', '--no-first-run', '--no-default-browser-check'],
+    args: [
+      '--disable-dev-shm-usage',
+      '--no-first-run',
+      '--no-default-browser-check',
+      ...(needsSandboxBypass() ? ['--no-sandbox'] : []),
+    ],
   };
 }

@@ -42,8 +42,10 @@ export default function ProductReviewsPage() {
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<EnrichedReview[]>([]);
   const [totalPages, setTotalPages] = useState(1);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let active = true;
     const qs = new URLSearchParams();
     if (search) qs.set('search', search);
     if (sentiment) qs.set('sentiment', sentiment);
@@ -51,13 +53,22 @@ export default function ProductReviewsPage() {
     if (verifiedOnly) qs.set('verifiedOnly', 'true');
     qs.set('sort', sort);
     qs.set('page', String(page));
+    setError(null);
 
     apiFetch<{ items: EnrichedReview[]; totalPages: number }>(
       `/products/${params.productId}/reviews?${qs.toString()}`,
-    ).then((res) => {
-      setItems(res.items);
-      setTotalPages(res.totalPages);
-    });
+    )
+      .then((res) => {
+        if (!active) return;
+        setItems(res.items);
+        setTotalPages(res.totalPages);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : 'Unable to load reviews');
+      });
+    return () => {
+      active = false;
+    };
   }, [params.productId, search, sentiment, rating, sort, verifiedOnly, page]);
 
   return (
@@ -130,12 +141,16 @@ export default function ProductReviewsPage() {
             <input
               type="checkbox"
               checked={verifiedOnly}
-              onChange={(e) => setVerifiedOnly(e.target.checked)}
+              onChange={(e) => {
+                setPage(1);
+                setVerifiedOnly(e.target.checked);
+              }}
             />
             Verified purchase flag
           </label>
         </Card>
 
+        {error && <Card className="border-red-300 bg-red-50 text-sm text-red-700">{error}</Card>}
         <div className="space-y-3">
           {items.map((item) => (
             <Card key={item.source.id} className="space-y-3">

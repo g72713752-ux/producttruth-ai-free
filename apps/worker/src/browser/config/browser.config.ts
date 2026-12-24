@@ -24,6 +24,7 @@ export interface WorkerBrowserConfig {
   modelApiKey: string;
   modelBaseUrl: string;
   cdpUrl: string;
+  proxyUrl: string;
   chromeExecutablePath: string;
   userDataDir: string;
   allowPersistentProfile: boolean;
@@ -67,6 +68,7 @@ export function buildWorkerBrowserConfig(config: AppConfig): WorkerBrowserConfig
     modelApiKey: config.BROWSER_MODEL_API_KEY,
     modelBaseUrl: config.BROWSER_MODEL_BASE_URL,
     cdpUrl: config.BROWSER_CDP_URL,
+    proxyUrl: config.BROWSER_PROXY_URL,
     chromeExecutablePath: config.BROWSER_EXECUTABLE_PATH || config.CHROME_EXECUTABLE_PATH,
     userDataDir: config.BROWSER_USER_DATA_DIR,
     allowPersistentProfile: config.BROWSER_ALLOW_PERSISTENT_PROFILE,
@@ -99,6 +101,7 @@ export function toHermesBrowserSettings(
     userDataDir: cfg.userDataDir || undefined,
     allowPersistentProfile: cfg.allowPersistentProfile,
     cdpUrl: cfg.cdpUrl || undefined,
+    proxyUrl: cfg.proxyUrl || undefined,
     allowPrivateUrls: cfg.allowPrivateUrls,
     dialogPolicy: cfg.dialogPolicy,
     dialogSafetyTimeoutS: cfg.dialogSafetyTimeoutS,

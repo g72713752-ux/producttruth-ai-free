@@ -54,7 +54,7 @@ export default function SettingsPage() {
     if (!confirm('Permanently delete your account and private data?')) return;
     try {
       await apiFetch('/users/me', { method: 'DELETE' });
-      logout();
+      await logout();
       router.push('/');
     } catch {
       setIssue('Could not delete the account. Please try again.');

@@ -11,7 +11,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { firstThreatMessage, scanForThreats } from '../security/threat-scanner.js';
 import type {
   MemoryAction,
@@ -108,7 +108,8 @@ function closestEntriesFor(entries: string[], needle: string): string[] {
 }
 
 function safeOwnerSegment(raw: string): string {
-  return raw.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80) || 'default';
+  const segment = raw.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80) || 'default';
+  return segment === '.' || segment === '..' ? segment.replace(/\./g, '_') : segment;
 }
 
 function atomicWriteText(targetPath: string, content: string): void {
@@ -145,7 +146,12 @@ export class MemoryStore {
 
     const ownerSeg = safeOwnerSegment(config.ownerId);
     const profileSeg = safeOwnerSegment(config.profileId ?? 'default');
-    this.memoryDir = resolve(config.dataDir, ownerSeg, profileSeg, 'memories');
+    const baseDir = resolve(config.dataDir);
+    const memoryDir = resolve(baseDir, ownerSeg, profileSeg, 'memories');
+    if (memoryDir !== baseDir && !memoryDir.startsWith(`${baseDir}${sep}`)) {
+      throw new Error('Invalid memory storage path: resolved path escapes dataDir.');
+    }
+    this.memoryDir = memoryDir;
   }
 
   targetEnabled(target: MemoryTarget): boolean {
@@ -384,6 +390,12 @@ export class MemoryStore {
           if (!content) {
             return { success: false, error: "Content is required for 'add' action." };
           }
+          if (content.includes(ENTRY_DELIMITER)) {
+            return {
+              success: false,
+              error: 'Memory content cannot contain the internal entry delimiter.',
+            };
+          }
           const threat = firstThreatMessage(content, 'strict');
           if (threat) {
             return { success: false, error: threat };
@@ -450,6 +462,12 @@ export class MemoryStore {
               "content is required for 'patch'. To delete a whole entry use 'remove'; to drop a smaller span patch a longer span.",
           };
         }
+        if (newText.includes(ENTRY_DELIMITER)) {
+          return {
+            success: false,
+            error: 'Memory content cannot contain the internal entry delimiter.',
+          };
+        }
         const entry = working[targetIdx]!;
         let replaceSpan = oldText;
         if (!entry.includes(oldText)) {
@@ -471,7 +489,7 @@ export class MemoryStore {
             error: `'${oldText}' appears ${occurrences} times in the matched entry; include more surrounding text so old_text occurs once.`,
           };
         }
-        const patched = entry.replace(replaceSpan, newText);
+        const patched = entry.replace(replaceSpan, () => newText);
         if (patched === entry) {
           return {
             success: false,

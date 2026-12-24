@@ -55,7 +55,11 @@ function toCsv(rows: Record<string, unknown>[]): string {
     }, new Set<string>()),
   );
   const escapeCell = (val: unknown): string => {
-    const str = val === null || val === undefined ? '' : String(val);
+    let str = val === null || val === undefined ? '' : String(val);
+    // Neutralize spreadsheet formula injection in exported review text/fields.
+    if (/^[=+\-@\t\r]/.test(str)) {
+      str = `'${str}`;
+    }
     if (/[",\n\r]/.test(str)) {
       return `"${str.replace(/"/g, '""')}"`;
     }
@@ -83,29 +87,30 @@ export class DataLabController {
   @ApiOperation({
     summary: 'Get Data Lab free scraping quota, global budget, and Stagehand runtime status',
   })
-  getQuota(@CurrentUser() user: AuthUserContext) {
-    const snapshot = this.budgetQuota.getQuotaSnapshot(user.userId);
+  async getQuota(@CurrentUser() user: AuthUserContext) {
+    const snapshot = await this.budgetQuota.getQuotaSnapshot(user.userId);
     return {
       ...snapshot,
       scrapingProvider: this.store.config.SCRAPING_PROVIDER,
-      browserProvider: this.store.config.STAGEHAND_BROWSER_PROVIDER,
+      browserProvider:
+        this.store.config.SCRAPING_PROVIDER === 'browser'
+          ? this.store.config.BROWSER_PROVIDER
+          : this.store.config.STAGEHAND_BROWSER_PROVIDER,
       stagehandEnabled: this.store.config.STAGEHAND_ENABLED,
     };
   }
 
   @Get('datasets')
   @ApiOperation({ summary: 'List sample and user-accessible Data Lab datasets' })
-  listDatasets(@CurrentUser() user: AuthUserContext) {
-    const datasets = this.store
-      .readLocalState()
-      .datasets.filter((d) => d.is_sample || d.user_id === user.userId);
+  async listDatasets(@CurrentUser() user: AuthUserContext) {
+    const datasets = await this.store.repositories.dataLab.listAccessibleDatasets(user.userId);
     return { items: datasets, total: datasets.length };
   }
 
   @Get('datasets/:id')
   @ApiOperation({ summary: 'Inspect dataset metadata and sample/persisted records' })
-  getDataset(@CurrentUser() user: AuthUserContext, @Param('id') id: string) {
-    const dataset = this.store.readLocalState().datasets.find((d) => d.id === id);
+  async getDataset(@CurrentUser() user: AuthUserContext, @Param('id') id: string) {
+    const dataset = await this.store.repositories.dataLab.getDatasetById(id);
     if (!dataset) {
       throw new NotFoundException({
         errorCode: 'DATASET_NOT_FOUND',
@@ -120,11 +125,17 @@ export class DataLabController {
     if (dataset.is_sample && dataset.storage_path) {
       const fullPath = resolveRepoFile(dataset.storage_path);
       if (fullPath) {
-        const parsed = JSON.parse(readFileSync(fullPath, 'utf8')) as {
-          reviews?: Record<string, unknown>[];
-        };
-        records = Array.isArray(parsed.reviews) ? parsed.reviews : [];
+        try {
+          const parsed = JSON.parse(readFileSync(fullPath, 'utf8')) as {
+            reviews?: Record<string, unknown>[];
+          };
+          records = Array.isArray(parsed.reviews) ? parsed.reviews : [];
+        } catch {
+          records = [];
+        }
       }
+    } else {
+      records = await this.store.repositories.dataLab.listReviewsForDataset(dataset);
     }
 
     return {
@@ -150,69 +161,21 @@ export class DataLabController {
       throw error;
     }
 
-    this.budgetQuota.assertCanStartAnalysis({
+    await this.budgetQuota.assertCanStartAnalysis({
       userId: user.userId,
       mode: body.mode,
       requestedReviewLimit: body.reviewLimit,
     });
 
-    const now = new Date().toISOString();
-    const { jobId, productId } = this.store.mutateLocalState((state) => {
-      let listing = state.productListings.find(
-        (l) =>
-          l.marketplace === resolved.marketplace &&
-          l.country_code === resolved.countryCode &&
-          l.external_product_id === resolved.externalProductId,
-      );
-      let prodId = listing?.product_id;
-      if (!listing) {
-        prodId = this.store.newId();
-        state.products.push({
-          id: prodId,
-          name: `${resolved.marketplace.toUpperCase()} Data Lab ${resolved.externalProductId}`,
-          brand: null,
-          category: 'electronics',
-          description: null,
-          image_url: null,
-          created_at: now,
-          updated_at: now,
-        });
-        listing = {
-          id: this.store.newId(),
-          product_id: prodId,
-          marketplace: resolved.marketplace,
-          external_product_id: resolved.externalProductId,
-          canonical_url: resolved.canonicalUrl,
-          country_code: resolved.countryCode,
-          currency: resolved.currency,
-          last_scraped_at: null,
-          created_at: now,
-        };
-        state.productListings.push(listing);
-      }
-
-      const id = this.store.newId();
-      state.analysisJobs.push({
-        id,
-        user_id: user.userId,
-        product_listing_id: listing.id,
-        status: 'QUEUED',
-        progress: 0,
-        mode: body.mode,
-        requested_review_limit: body.reviewLimit,
-        collected_review_count: 0,
-        qualified_review_count: 0,
-        rejected_review_count: 0,
-        error_code: null,
-        error_message: null,
-        idempotency_key: `datalab-${id}`,
-        pipeline_version: 'v1.0.0',
-        started_at: null,
-        completed_at: null,
-        created_at: now,
-      });
-
-      return { jobId: id, productId: prodId! };
+    const { jobId, productId } = await this.store.repositories.dataLab.createScrapeAnalysisJob({
+      userId: user.userId,
+      marketplace: resolved.marketplace,
+      countryCode: resolved.countryCode,
+      externalProductId: resolved.externalProductId,
+      canonicalUrl: resolved.canonicalUrl,
+      currency: resolved.currency,
+      mode: body.mode,
+      reviewLimit: body.reviewLimit,
     });
 
     await this.pipelineRunner.enqueueAnalysisJob(jobId);
@@ -222,8 +185,8 @@ export class DataLabController {
 
   @Get('jobs/:id')
   @ApiOperation({ summary: 'Get Data Lab job progress' })
-  getJob(@CurrentUser() user: AuthUserContext, @Param('id') id: string) {
-    const job = this.store.readLocalState().analysisJobs.find((j) => j.id === id);
+  async getJob(@CurrentUser() user: AuthUserContext, @Param('id') id: string) {
+    const job = await this.store.repositories.dataLab.getAnalysisJobById(id);
     if (!job) {
       throw new NotFoundException({ errorCode: 'JOB_NOT_FOUND', message: 'Job not found.' });
     }
@@ -235,40 +198,31 @@ export class DataLabController {
 
   @Get('history')
   @ApiOperation({ summary: 'List Data Lab job and usage history for current user' })
-  getHistory(@CurrentUser() user: AuthUserContext) {
-    const state = this.store.readLocalState();
-    const jobs = state.analysisJobs
-      .filter((j) => j.user_id === user.userId)
-      .sort((a, b) => b.created_at.localeCompare(a.created_at));
-    const ledger = state.usageLedger
-      .filter((l) => l.user_id === user.userId)
-      .sort((a, b) => b.created_at.localeCompare(a.created_at));
-    return { jobs, ledger };
+  async getHistory(@CurrentUser() user: AuthUserContext) {
+    return this.store.repositories.dataLab.listUserHistory(user.userId);
   }
 
   @Post('export')
   @ApiOperation({ summary: 'Generate an authorized JSON or CSV export artifact' })
-  createExport(
+  async createExport(
     @CurrentUser() user: AuthUserContext,
     @Body(new ZodValidationPipe(ExportDatasetSchema)) body: z.infer<typeof ExportDatasetSchema>,
   ) {
-    const { dataset, records } = this.getDataset(user, body.datasetId);
+    const { dataset, records } = await this.getDataset(user, body.datasetId);
     const exportId = this.store.newId();
     const isCsv = body.format === 'csv';
     const content = isCsv ? toCsv(records) : JSON.stringify({ dataset, records }, null, 2);
     const filename = `producttruth-${dataset.marketplace}-${dataset.id.slice(0, 8)}.${body.format}`;
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
-    this.store.mutateLocalState((s) => {
-      s.exports[exportId] = {
-        id: exportId,
-        userId: user.userId,
-        filename,
-        mimeType: isCsv ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8',
-        content,
-        expiresAt,
-        createdAt: new Date().toISOString(),
-      };
+    await this.store.repositories.dataLab.saveExportArtifact({
+      id: exportId,
+      userId: user.userId,
+      filename,
+      mimeType: isCsv ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8',
+      content,
+      expiresAt,
+      createdAt: new Date().toISOString(),
     });
 
     return {
@@ -283,12 +237,12 @@ export class DataLabController {
   @Get('export/:id')
   @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Download an authorized Data Lab export' })
-  downloadExport(
+  async downloadExport(
     @CurrentUser() user: AuthUserContext,
     @Param('id') id: string,
     @Res() res: Response,
   ) {
-    const item = this.store.readLocalState().exports[id];
+    const item = await this.store.repositories.dataLab.getExportArtifact(id);
     if (!item) {
       throw new NotFoundException({ errorCode: 'EXPORT_NOT_FOUND', message: 'Export not found.' });
     }

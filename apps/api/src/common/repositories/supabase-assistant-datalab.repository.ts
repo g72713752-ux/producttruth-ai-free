@@ -12,6 +12,7 @@ import type {
   TruthScoreRow,
   UsageLedgerRow,
 } from '@producttruth/database-types';
+import type { Marketplace } from '@producttruth/shared-contracts';
 import { assertNoDbError, SupabasePipelineBackend } from '@producttruth/worker/pipeline';
 import type {
   IAssistantRepository,
@@ -64,7 +65,6 @@ export class SupabaseAssistantDataLabRepository
 
   private async ensureSampleDatasetsSeeded(): Promise<void> {
     if (this.sampleSeedAttempted) return;
-    this.sampleSeedAttempted = true;
     const { data, error } = await this.client
       .from('datasets')
       .select('id')
@@ -77,6 +77,7 @@ export class SupabaseAssistantDataLabRepository
         .upsert(BASELINE_SAMPLE_DATASETS, { onConflict: 'id' });
       assertNoDbError('datasets', 'seed_sample_datasets', upsertErr);
     }
+    this.sampleSeedAttempted = true;
   }
 
   async createConversation(params: {
@@ -131,53 +132,134 @@ export class SupabaseAssistantDataLabRepository
     return (data ?? []) as AssistantMessageRow[];
   }
 
-  async getGroundingContext(productIds: string[], keywords: string[]) {
+  async getGroundingContext(productIds: string[]) {
     if (productIds.length === 0) {
-      return { candidateReviews: [], aspectStats: [], truthScores: [] };
+      return { aspectStats: [], truthScores: [] };
     }
 
-    const [listRes, aspRes, scoreRes] = await Promise.all([
-      this.client.from('product_listings').select('id').in('product_id', productIds),
-      this.client.from('product_aspect_summaries').select('*').in('product_id', productIds),
-      this.client.from('truth_scores').select('*').in('product_id', productIds),
-    ]);
-    assertNoDbError('product_listings', 'select_for_assistant', listRes.error);
-    assertNoDbError('product_aspect_summaries', 'select_for_assistant', aspRes.error);
+    const scoreRes = await this.client
+      .from('truth_scores')
+      .select('*')
+      .in('product_id', productIds);
     assertNoDbError('truth_scores', 'select_for_assistant', scoreRes.error);
 
-    const listingIds = ((listRes.data ?? []) as Array<{ id: string }>).map((l) => l.id);
-    let reviews: ReviewRow[] = [];
-    if (listingIds.length > 0) {
-      const { data: revData, error: revErr } = await this.client
+    const latestScores = new Map<string, TruthScoreRow>();
+    for (const score of (scoreRes.data ?? []) as TruthScoreRow[]) {
+      const current = latestScores.get(score.product_id);
+      if (!current || score.calculated_at > current.calculated_at) {
+        latestScores.set(score.product_id, score);
+      }
+    }
+    const truthScores = Array.from(latestScores.values());
+    const latestJobIds = truthScores.map((score) => score.analysis_job_id);
+
+    if (latestJobIds.length === 0) return { aspectStats: [], truthScores };
+
+    const { data: aspectData, error: aspectErr } = await this.client
+      .from('product_aspect_summaries')
+      .select('*')
+      .in('analysis_job_id', latestJobIds);
+    assertNoDbError('product_aspect_summaries', 'select_for_assistant', aspectErr);
+    return {
+      aspectStats: (aspectData ?? []) as ProductAspectSummaryRow[],
+      truthScores,
+    };
+  }
+
+  async searchReviews(productIds: string[], keywords: string[], sourceId: Marketplace) {
+    const safeKeywords = keywords
+      .map((keyword) => keyword.trim().toLowerCase())
+      .filter((keyword) => keyword === '' || /^[\p{L}\p{N}]+$/u.test(keyword));
+    if (productIds.length === 0 || safeKeywords.length === 0) return [];
+
+    const { data: listingsData, error: listingsErr } = await this.client
+      .from('product_listings')
+      .select('id, product_id')
+      .in('product_id', productIds)
+      .eq('marketplace', sourceId);
+    assertNoDbError('product_listings', 'select_source_reviews', listingsErr);
+
+    const listings = (listingsData ?? []) as Array<{ id: string; product_id: string }>;
+    if (listings.length === 0) return [];
+
+    const listingById = new Map(listings.map((listing) => [listing.id, listing]));
+    const productIdsForSource = Array.from(new Set(listings.map((listing) => listing.product_id)));
+    const [productsRes, reviewsRes] = await Promise.all([
+      this.client.from('products').select('id, name').in('id', productIdsForSource),
+      this.client
         .from('reviews')
         .select('*')
-        .in('product_listing_id', listingIds)
-        .limit(200);
-      assertNoDbError('reviews', 'select_for_assistant', revErr);
-      reviews = (revData ?? []) as ReviewRow[];
-    }
+        .in(
+          'product_listing_id',
+          listings.map((listing) => listing.id),
+        )
+        .or(
+          safeKeywords
+            .map((keyword) => `title.ilike.%${keyword}%,review_text.ilike.%${keyword}%`)
+            .join(','),
+        )
+        .order('review_date', { ascending: false })
+        .limit(500),
+    ]);
+    assertNoDbError('products', 'select_source_review_products', productsRes.error);
+    assertNoDbError('reviews', 'search_source_evidence', reviewsRes.error);
 
-    const candidateReviews = reviews
-      .map((r) => {
-        const text = `${r.title ?? ''} ${r.review_text ?? ''}`.trim();
+    const productById = new Map(
+      ((productsRes.data ?? []) as Array<{ id: string; name: string }>).map((product) => [
+        product.id,
+        product,
+      ]),
+    );
+    return ((reviewsRes.data ?? []) as ReviewRow[])
+      .flatMap((review) => {
+        const listing = listingById.get(review.product_listing_id);
+        const product = listing ? productById.get(listing.product_id) : undefined;
+        if (!listing || !product) return [];
+        const text = `${review.title ?? ''} ${review.review_text ?? ''}`.trim();
         const lower = text.toLowerCase();
-        const overlap = keywords.filter((kw) => lower.includes(kw)).length;
-        return {
-          reviewId: r.id,
-          rating: r.rating,
-          reviewDate: r.review_date,
-          snippet: text.slice(0, 260),
-          overlap,
-        };
+        const overlap = safeKeywords.includes('')
+          ? 1
+          : safeKeywords.filter((keyword) => lower.includes(keyword)).length;
+        if (overlap === 0) return [];
+        return [
+          {
+            reviewId: review.id,
+            sourceId,
+            productId: product.id,
+            productName: product.name,
+            rating: review.rating,
+            reviewDate: review.review_date,
+            snippet: text.slice(0, 1200),
+            overlap,
+            isSample: review.is_sample,
+            verifiedPurchase: review.verified_purchase,
+            sourceUrl: review.source_url,
+            originalId: review.source_review_id,
+            collectedAt: review.scraped_at,
+          },
+        ];
       })
       .sort((a, b) => b.overlap - a.overlap)
-      .slice(0, 8);
+      .slice(0, 64);
+  }
 
-    return {
-      candidateReviews,
-      aspectStats: (aspRes.data ?? []) as ProductAspectSummaryRow[],
-      truthScores: (scoreRes.data ?? []) as TruthScoreRow[],
-    };
+  async countReviewsForSource(productIds: string[], sourceId: Marketplace): Promise<number> {
+    if (productIds.length === 0) return 0;
+    const { data: listingsData, error: listingsErr } = await this.client
+      .from('product_listings')
+      .select('id')
+      .in('product_id', productIds)
+      .eq('marketplace', sourceId);
+    assertNoDbError('product_listings', 'select_source_review_coverage', listingsErr);
+    const listingIds = ((listingsData ?? []) as Array<{ id: string }>).map((listing) => listing.id);
+    if (listingIds.length === 0) return 0;
+
+    const { count, error } = await this.client
+      .from('reviews')
+      .select('id', { count: 'exact', head: true })
+      .in('product_listing_id', listingIds);
+    assertNoDbError('reviews', 'count_source_review_coverage', error);
+    return count ?? 0;
   }
 
   async saveExchangeAndUsage(params: {

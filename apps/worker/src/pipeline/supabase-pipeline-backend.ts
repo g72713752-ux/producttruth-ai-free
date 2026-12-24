@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   AnalysisJobRow,
   Database,
+  Json,
   ProductListingRow,
   ProductRow,
   RawDatasetFileRow,
@@ -294,47 +295,29 @@ export class SupabasePipelineBackend implements IPipelineExecutionBackend {
       return { idMap, insertedCount: 0, deduplicatedCount: 0 };
     }
 
-    const { data: existingRows, error: fetchErr } = await this.client
-      .from('reviews')
-      .select('id, source_review_id, content_hash')
-      .eq('product_listing_id', listingId);
-    assertNoDbError('reviews', 'select_existing_for_dedup', fetchErr);
+    // Atomic DB-side upsert: the RPC serializes per listing, inserts with
+    // ON CONFLICT DO NOTHING, and resolves existing rows inside the same statement.
+    const { data, error } = await this.client.rpc('upsert_reviews_idempotently', {
+      p_product_listing_id: listingId,
+      p_rows: rows as unknown as Json,
+    });
+    assertNoDbError('reviews', 'upsert_reviews_idempotently', error);
 
-    const bySourceId = new Map<string, string>();
-    const byHash = new Map<string, string>();
-    for (const row of (existingRows ?? []) as Array<{
-      id: string;
-      source_review_id: string | null;
-      content_hash: string;
-    }>) {
-      if (row.source_review_id) bySourceId.set(row.source_review_id, row.id);
-      byHash.set(row.content_hash, row.id);
-    }
-
-    const toInsert: ReviewRow[] = [];
+    let insertedCount = 0;
     let deduplicatedCount = 0;
-
-    for (const candidate of rows) {
-      const existingId =
-        (candidate.source_review_id ? bySourceId.get(candidate.source_review_id) : undefined) ??
-        byHash.get(candidate.content_hash);
-      if (existingId) {
-        idMap.set(candidate.id, existingId);
-        deduplicatedCount++;
-      } else {
-        idMap.set(candidate.id, candidate.id);
-        if (candidate.source_review_id) bySourceId.set(candidate.source_review_id, candidate.id);
-        byHash.set(candidate.content_hash, candidate.id);
-        toInsert.push(candidate);
-      }
+    for (const row of data ?? []) {
+      idMap.set(row.candidate_id, row.review_id);
+      if (row.inserted) insertedCount++;
+      else deduplicatedCount++;
     }
 
-    if (toInsert.length > 0) {
-      const { error: insertErr } = await this.client.from('reviews').insert(toInsert);
-      assertNoDbError('reviews', 'insert', insertErr);
+    if (idMap.size !== rows.length) {
+      throw new Error(
+        `Supabase upsert_reviews_idempotently returned ${idMap.size} mappings for ${rows.length} candidates.`,
+      );
     }
 
-    return { idMap, insertedCount: toInsert.length, deduplicatedCount };
+    return { idMap, insertedCount, deduplicatedCount };
   }
 
   async persistIntelligenceAndTruthScore(
@@ -424,88 +407,18 @@ export class SupabasePipelineBackend implements IPipelineExecutionBackend {
   }
 
   async recordLiveUsage(params: RecordLiveUsageParams): Promise<void> {
-    // Idempotency: prevent double-counting daily usage & ledger if a retry completes after usage was recorded
-    const { data: existingLedger, error: checkErr } = await this.client
-      .from('usage_ledger')
-      .select('id')
-      .eq('analysis_job_id', params.analysisJobId)
-      .eq('resource_type', 'scraping_reviews')
-      .maybeSingle();
-    assertNoDbError('usage_ledger', 'check_existing_scraping_usage', checkErr);
-    if (existingLedger) {
-      return;
-    }
-
     const today = new Date().toISOString().slice(0, 10);
-    const now = new Date().toISOString();
-
-    const { data: existingUsage, error: usageErr } = await this.client
-      .from('data_lab_usage')
-      .select('*')
-      .eq('user_id', params.userId)
-      .eq('usage_date', today)
-      .maybeSingle();
-    assertNoDbError('data_lab_usage', 'select_daily', usageErr);
-
-    if (existingUsage) {
-      const { error: updErr } = await this.client
-        .from('data_lab_usage')
-        .update({
-          products_scraped_today: existingUsage.products_scraped_today + 1,
-          reviews_scraped_today: existingUsage.reviews_scraped_today + params.reviewsCount,
-          updated_at: now,
-        })
-        .eq('id', existingUsage.id);
-      assertNoDbError('data_lab_usage', 'update_daily', updErr);
-    } else {
-      const { error: insErr } = await this.client.from('data_lab_usage').insert({
-        id: this.newId(),
-        user_id: params.userId,
-        usage_date: today,
-        products_scraped_today: 1,
-        reviews_scraped_today: params.reviewsCount,
-        active_concurrent_jobs: 0,
-        updated_at: now,
-      });
-      if (insErr?.code === '23505') {
-        const { data: retryUsage, error: retryErr } = await this.client
-          .from('data_lab_usage')
-          .select('*')
-          .eq('user_id', params.userId)
-          .eq('usage_date', today)
-          .single();
-        assertNoDbError('data_lab_usage', 'select_daily_race', retryErr);
-        if (retryUsage) {
-          const { error: updErr } = await this.client
-            .from('data_lab_usage')
-            .update({
-              products_scraped_today: retryUsage.products_scraped_today + 1,
-              reviews_scraped_today: retryUsage.reviews_scraped_today + params.reviewsCount,
-              updated_at: now,
-            })
-            .eq('id', retryUsage.id);
-          assertNoDbError('data_lab_usage', 'update_daily_race', updErr);
-        }
-      } else {
-        assertNoDbError('data_lab_usage', 'insert_daily', insErr);
-      }
-    }
-
-    const { error: ledgerErr } = await this.client.from('usage_ledger').insert({
-      id: this.newId(),
-      user_id: params.userId,
-      analysis_job_id: params.analysisJobId,
-      scraping_run_id: null,
-      provider: params.provider,
-      resource_type: 'scraping_reviews',
-      units: params.reviewsCount,
-      estimated_cost_usd: params.estimatedCostUsd,
-      actual_cost_usd: params.actualCostUsd ?? null,
-      currency: 'USD',
-      metadata: {},
-      created_at: now,
+    // Atomic DB-side dedupe (scraping_reviews unique per analysis job) + upsert increment.
+    const { error } = await this.client.rpc('record_live_usage', {
+      p_user_id: params.userId,
+      p_analysis_job_id: params.analysisJobId,
+      p_provider: params.provider,
+      p_reviews_count: params.reviewsCount,
+      p_estimated_cost_usd: params.estimatedCostUsd,
+      p_actual_cost_usd: params.actualCostUsd ?? null,
+      p_usage_date: today,
     });
-    assertNoDbError('usage_ledger', 'insert_scraping_usage', ledgerErr);
+    assertNoDbError('usage_ledger', 'record_live_usage', error);
   }
 
   async deleteIsolatedTestRecords(params: {

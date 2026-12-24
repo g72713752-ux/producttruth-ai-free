@@ -21,6 +21,8 @@ import type {
   TruthScoreRow,
   UsageLedgerRow,
 } from '@producttruth/database-types';
+import type { Marketplace } from '@producttruth/shared-contracts';
+import type { EvidenceReviewRecord } from '../../evidence/evidence.types';
 
 export interface ProductListItem {
   id: string;
@@ -200,20 +202,16 @@ export interface IAssistantRepository {
   listConversationsForUser(userId: string): Promise<AssistantConversationRow[]>;
   getConversationById(id: string): Promise<AssistantConversationRow | null>;
   listMessages(conversationId: string): Promise<AssistantMessageRow[]>;
-  getGroundingContext(
-    productIds: string[],
-    keywords: string[],
-  ): Promise<{
-    candidateReviews: Array<{
-      reviewId: string;
-      rating: number | null;
-      reviewDate: string | null;
-      snippet: string;
-      overlap: number;
-    }>;
+  getGroundingContext(productIds: string[]): Promise<{
     aspectStats: ProductAspectSummaryRow[];
     truthScores: TruthScoreRow[];
   }>;
+  searchReviews(
+    productIds: string[],
+    keywords: string[],
+    sourceId: Marketplace,
+  ): Promise<EvidenceReviewRecord[]>;
+  countReviewsForSource(productIds: string[], sourceId: Marketplace): Promise<number>;
   saveExchangeAndUsage(params: {
     conversationId: string;
     userId: string;

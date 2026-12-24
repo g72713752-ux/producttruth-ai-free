@@ -20,6 +20,7 @@ export interface BrowserRuntimeSettings {
   allowPersistentProfile?: boolean;
   chromiumArgs?: string[];
   cdpUrl?: string;
+  proxyUrl?: string;
   allowPrivateUrls?: boolean;
   websiteAllowlist?: string[];
   websiteDenylist?: string[];

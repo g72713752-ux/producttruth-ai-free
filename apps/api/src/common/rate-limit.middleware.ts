@@ -11,10 +11,24 @@ export class RateLimitMiddleware implements NestMiddleware {
   private readonly buckets = new Map<string, Bucket>();
   private readonly windowMs = 60_000;
   private readonly maxRequests = 180;
+  private readonly pruneThreshold = 1_000;
+  private readonly maxBuckets = 10_000;
+
+  private prune(now: number): void {
+    for (const [bucketKey, bucket] of this.buckets) {
+      if (now > bucket.resetAt) this.buckets.delete(bucketKey);
+    }
+    while (this.buckets.size > this.maxBuckets) {
+      const oldestKey = this.buckets.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.buckets.delete(oldestKey);
+    }
+  }
 
   use(req: Request, res: Response, next: NextFunction): void {
     const key = req.ip || req.socket.remoteAddress || 'unknown';
     const now = Date.now();
+    if (this.buckets.size >= this.pruneThreshold) this.prune(now);
     const current = this.buckets.get(key);
 
     if (!current || now > current.resetAt) {
@@ -31,6 +45,7 @@ export class RateLimitMiddleware implements NestMiddleware {
     res.setHeader('X-RateLimit-Remaining', String(remaining));
 
     if (current.count > this.maxRequests) {
+      res.setHeader('Retry-After', String(Math.max(1, Math.ceil((current.resetAt - now) / 1000))));
       throw new HttpException(
         {
           errorCode: 'RATE_LIMIT_EXCEEDED',

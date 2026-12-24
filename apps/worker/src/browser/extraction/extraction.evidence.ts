@@ -21,15 +21,38 @@ export class ExtractionEvidenceVerifier {
     verified: boolean;
     matchedSnippet?: string;
   } {
-    const cleanExtracted = params.extractedText.trim().toLowerCase().replace(/\s+/g, ' ');
+    const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ');
+    const tokenize = (value: string) =>
+      Array.from(new Set(value.match(/[\p{L}\p{N}]+/gu) ?? [])).filter((t) => t.length > 1);
+    const cleanExtracted = normalize(params.extractedText);
     if (cleanExtracted.length < 2) {
       return { verified: false };
     }
 
-    const probe = cleanExtracted.slice(0, Math.min(48, cleanExtracted.length));
     for (const cardText of params.sourceCardsText) {
-      const cleanCard = cardText.trim().toLowerCase().replace(/\s+/g, ' ');
-      if (cleanCard.includes(probe) || cleanExtracted.includes(cleanCard.slice(0, 48))) {
+      const cleanCard = normalize(cardText);
+      if (cleanCard.length < 8) continue;
+      if (cleanCard.includes(cleanExtracted)) {
+        return { verified: true, matchedSnippet: cardText.slice(0, 280) };
+      }
+      if (cleanExtracted.length > 48) {
+        const probe = cleanExtracted.slice(0, 48);
+        if (cleanCard.includes(probe)) {
+          const extractedTokens = tokenize(cleanExtracted);
+          const cardTokens = new Set(tokenize(cleanCard));
+          if (extractedTokens.length >= 4) {
+            const hits = extractedTokens.filter((t) => cardTokens.has(t)).length;
+            if (hits / extractedTokens.length >= 0.6) {
+              return { verified: true, matchedSnippet: cardText.slice(0, 280) };
+            }
+          }
+        }
+      }
+      if (
+        cleanCard.length >= 12 &&
+        cleanExtracted.includes(cleanCard) &&
+        cleanCard.length / cleanExtracted.length >= 0.5
+      ) {
         return { verified: true, matchedSnippet: cardText.slice(0, 280) };
       }
     }

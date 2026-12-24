@@ -111,4 +111,100 @@ describe('ProductIntelligencePipeline & AI Providers', () => {
       }),
     ).rejects.toThrow(AIOutputValidationError);
   });
+
+  it('supports live agent turns and OpenAI-compatible tool calls', async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: 'call-1',
+                      type: 'function',
+                      function: {
+                        name: 'session_search',
+                        arguments: '{"query":"battery"}',
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+            usage: { prompt_tokens: 11, completion_tokens: 5, total_tokens: 16 },
+          }),
+          { status: 200 },
+        ),
+    );
+    const provider = new OpenAICompatibleAIProvider({
+      apiKey: 'sk-test-fake',
+      model: 'deepseek/test-free',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    const turn = await provider.generateAgentTurn!({
+      promptVersion: 'assistant-v1.1.0',
+      messages: [
+        { role: 'system', content: 'System' },
+        { role: 'user', content: 'Search my battery chats' },
+      ],
+      tools: [
+        {
+          type: 'function',
+          function: {
+            name: 'session_search',
+            description: 'Search conversations',
+            parameters: { type: 'object', properties: {} },
+          },
+        },
+      ],
+    });
+    expect(turn.content).toBeNull();
+    expect(turn.toolCalls).toHaveLength(1);
+    expect(turn.toolCalls[0]?.function.name).toBe('session_search');
+    expect(turn.toolCalls[0]?.function.arguments).toContain('battery');
+    expect(turn.tokenUsage.totalTokens).toBe(16);
+  });
+
+  it('streams live agent content and assembles streamed tool-call arguments', async () => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(controller) {
+        const events = [
+          { choices: [{ delta: { reasoning_content: 'thinking' } }] },
+          { choices: [{ delta: { content: '{"answer":"Hel' } }] },
+          { choices: [{ delta: { content: 'lo"}' } }] },
+          {
+            choices: [{ delta: {}, finish_reason: 'stop' }],
+            usage: { prompt_tokens: 2, completion_tokens: 2, total_tokens: 4 },
+          },
+        ];
+        for (const event of events)
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      },
+    });
+    const deltas: string[] = [];
+    const provider = new OpenAICompatibleAIProvider({
+      apiKey: 'sk-test-fake',
+      model: 'deepseek/test-free',
+      fetchImpl: vi.fn(
+        async () =>
+          new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
+      ) as unknown as typeof fetch,
+    });
+    const turn = await provider.generateAgentTurn!({
+      promptVersion: 'assistant-v1.1.0',
+      messages: [{ role: 'user', content: 'hello' }],
+      tools: [],
+      responseFormat: 'json_object',
+      onContentDelta: (delta) => deltas.push(delta),
+    });
+    expect(deltas.join('')).toBe('{"answer":"Hello"}');
+    expect(turn.content).toBe('{"answer":"Hello"}');
+    expect(turn.tokenUsage.totalTokens).toBe(4);
+  });
 });

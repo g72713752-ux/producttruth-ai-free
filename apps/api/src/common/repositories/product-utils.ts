@@ -46,11 +46,17 @@ export function buildEnrichedReviewItems(params: {
 }): EnrichedReviewItem[] {
   const qualityByReview = new Map<string, ReviewQualityCheckRow>();
   for (const q of params.qualityChecks) {
-    if (!qualityByReview.has(q.review_id)) qualityByReview.set(q.review_id, q);
+    const existing = qualityByReview.get(q.review_id);
+    if (!existing || (q.created_at ?? '') > (existing.created_at ?? '')) {
+      qualityByReview.set(q.review_id, q);
+    }
   }
   const analysisByReview = new Map<string, ReviewAnalysisRow>();
   for (const a of params.analyses) {
-    if (!analysisByReview.has(a.review_id)) analysisByReview.set(a.review_id, a);
+    const existing = analysisByReview.get(a.review_id);
+    if (!existing || (a.analyzed_at ?? '') > (existing.analyzed_at ?? '')) {
+      analysisByReview.set(a.review_id, a);
+    }
   }
   const aspectsByReview = new Map<string, ReviewAspectRow[]>();
   for (const ra of params.aspects) {
@@ -62,7 +68,9 @@ export function buildEnrichedReviewItems(params: {
   return params.reviews.map((r) => {
     const qualityCheck = qualityByReview.get(r.id);
     const analysis = analysisByReview.get(r.id);
-    const reviewAspects = aspectsByReview.get(r.id) ?? [];
+    const reviewAspects = (aspectsByReview.get(r.id) ?? []).filter(
+      (a) => !analysis || a.review_analysis_id === analysis.id,
+    );
     return {
       source: {
         id: r.id,

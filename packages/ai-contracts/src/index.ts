@@ -89,6 +89,8 @@ export interface AgentTurnRequest {
   maxTokens?: number;
   signal?: AbortSignal;
   responseFormat?: 'json_object';
+  /** Receives raw streamed assistant content chunks as the model produces them. */
+  onContentDelta?: (delta: string) => void;
 }
 
 export interface AgentTurnResponse {

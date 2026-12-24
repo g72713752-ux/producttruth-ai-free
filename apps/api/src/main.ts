@@ -38,10 +38,11 @@ async function bootstrap() {
   app.enableShutdownHooks();
 
   const swaggerConfig = new DocumentBuilder()
-    .setTitle('ProductTruth AI API')
+    .setTitle('EMPIRIC API')
     .setDescription('Production-grade product intelligence platform API')
     .setVersion('1.0.0')
     .addBearerAuth()
+    .addCookieAuth('pt_session')
     .build();
 
   const document = SwaggerModule.createDocument(app, swaggerConfig);

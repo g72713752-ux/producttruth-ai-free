@@ -9,8 +9,8 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { basename, join, resolve, sep } from 'node:path';
 import { chromium, type Browser, type BrowserContext } from 'playwright-core';
 import { sanitizeChildProcessEnv } from '../security/redaction.js';
 import type { BrowserRuntimeSettings } from '../types.js';
@@ -56,13 +56,58 @@ export function resolveChromiumExecutablePath(configuredPath?: string): string {
     return configuredPath.trim();
   }
 
+  const envConfigured = process.env.BROWSER_EXECUTABLE_PATH || process.env.CHROME_EXECUTABLE_PATH;
+  if (envConfigured && envConfigured.trim().length > 0) {
+    if (existsSync(envConfigured.trim())) {
+      return envConfigured.trim();
+    }
+    throw new Error(
+      `Configured BROWSER_EXECUTABLE_PATH/CHROME_EXECUTABLE_PATH does not exist: ${envConfigured}. Install Chromium (e.g., "pnpm exec playwright install chromium") or update the path.`,
+    );
+  }
+
   try {
     const pwPath = chromium.executablePath();
     if (pwPath && existsSync(pwPath)) {
       return pwPath;
     }
   } catch {
-    // Fall through to platform lookup
+    // Fall through to cache directory/platform lookup
+  }
+
+  // Playwright package versions in the workspace can differ, so the exact browser
+  // revision this playwright-core expects may be absent while another installed
+  // Chromium revision is already present in the Playwright browser cache.
+  const cacheDirs = new Set<string>();
+  if (process.env.PLAYWRIGHT_BROWSERS_PATH) cacheDirs.add(process.env.PLAYWRIGHT_BROWSERS_PATH);
+  if (process.env.XDG_CACHE_HOME) cacheDirs.add(join(process.env.XDG_CACHE_HOME, 'ms-playwright'));
+  cacheDirs.add(join(homedir(), '.cache', 'ms-playwright'));
+  for (const cacheDir of cacheDirs) {
+    try {
+      const revisions = readdirSync(cacheDir)
+        .filter((entry) => entry.startsWith('chromium-'))
+        .sort()
+        .reverse();
+      for (const revision of revisions) {
+        const base = join(cacheDir, revision);
+        if (process.platform === 'win32') {
+          candidates.push(join(base, 'chrome-win64', 'chrome.exe'));
+          candidates.push(join(base, 'chrome-win32', 'chrome.exe'));
+        } else if (process.platform === 'darwin') {
+          candidates.push(
+            join(base, 'chrome-mac', 'Chromium.app', 'Contents', 'MacOS', 'Chromium'),
+          );
+          candidates.push(
+            join(base, 'chrome-mac-arm64', 'Chromium.app', 'Contents', 'MacOS', 'Chromium'),
+          );
+        } else {
+          candidates.push(join(base, 'chrome-linux64', 'chrome'));
+          candidates.push(join(base, 'chrome-linux', 'chrome'));
+        }
+      }
+    } catch {
+      // Ignore missing/unreadable cache directories.
+    }
   }
 
   if (process.platform === 'win32') {
@@ -174,8 +219,14 @@ export class ChromiumLauncher {
           // ignore
         }
       }
-      if (rec.ephemeral && rec.userDataDir && existsSync(rec.userDataDir)) {
-        rmSync(rec.userDataDir, { recursive: true, force: true });
+      const tempRoot = resolve(tmpdir());
+      const resolvedDataDir = rec.userDataDir ? resolve(rec.userDataDir) : '';
+      const safeEphemeralDir =
+        Boolean(resolvedDataDir) &&
+        resolvedDataDir.startsWith(`${tempRoot}${sep}`) &&
+        basename(resolvedDataDir).startsWith('pt-browser-');
+      if (rec.ephemeral && safeEphemeralDir && existsSync(resolvedDataDir)) {
+        rmSync(resolvedDataDir, { recursive: true, force: true });
       }
       unlinkSync(recordFilePath);
       return true;
@@ -215,6 +266,7 @@ export class ChromiumLauncher {
       ...BASE_CHROMIUM_FLAGS,
       ...(needsSandboxBypass() ? ['--no-sandbox'] : []),
       ...(settings.headless ? ['--headless=new'] : []),
+      ...(settings.proxyUrl ? [`--proxy-server=${settings.proxyUrl}`] : []),
       ...(process.platform !== 'win32' && !persistentRequested ? ['--password-store=basic'] : []),
       ...(settings.chromiumArgs ?? []),
       'about:blank',
@@ -232,62 +284,66 @@ export class ChromiumLauncher {
       if (stderrChunks.length > 25) stderrChunks.shift();
     });
 
-    const devToolsFile = join(userDataDir, 'DevToolsActivePort');
-    const cdpWsUrl = await this.waitForDevToolsEndpoint(
-      child,
-      devToolsFile,
-      settings.startTimeoutMs,
-      () => stderrChunks.join(''),
-    );
-
-    const portMatch = cdpWsUrl.match(/:(\d+)\//);
-    const httpUrl = portMatch ? `http://127.0.0.1:${portMatch[1]}` : '';
-
-    const record: LaunchedChromiumRecord = {
-      launchId,
-      pid: child.pid ?? 0,
-      cdpWsUrl,
-      httpUrl,
-      userDataDir,
-      ephemeral: !persistentRequested,
-      ownerId,
-      startedAt: new Date().toISOString(),
-    };
-
     const recordPath = join(recordsDir, `${launchId.replace(/[^A-Za-z0-9._-]/g, '_')}.json`);
-    writeFileSync(recordPath, JSON.stringify(record, null, 2), { mode: 0o600 });
-
-    let browser: Browser;
+    let browser: Browser | null = null;
     try {
+      const devToolsFile = join(userDataDir, 'DevToolsActivePort');
+      const cdpWsUrl = await this.waitForDevToolsEndpoint(
+        child,
+        devToolsFile,
+        settings.startTimeoutMs,
+        () => stderrChunks.join(''),
+      );
+
+      const portMatch = cdpWsUrl.match(/:(\d+)\//);
+      const httpUrl = portMatch ? `http://127.0.0.1:${portMatch[1]}` : '';
+
+      const record: LaunchedChromiumRecord = {
+        launchId,
+        pid: child.pid ?? 0,
+        cdpWsUrl,
+        httpUrl,
+        userDataDir,
+        ephemeral: !persistentRequested,
+        ownerId,
+        startedAt: new Date().toISOString(),
+      };
+
+      writeFileSync(recordPath, JSON.stringify(record, null, 2), { mode: 0o600 });
+
       browser = await chromium.connectOverCDP(cdpWsUrl, {
         timeout: settings.startTimeoutMs,
       });
+
+      const context =
+        browser.contexts()[0] ??
+        (await browser.newContext({
+          viewport: { width: 1366, height: 900 },
+          locale: 'en-IN',
+          ignoreHTTPSErrors: false,
+        }));
+
+      let closed = false;
+      const connectedBrowser = browser;
+      const close = async () => {
+        if (closed) return;
+        closed = true;
+        try {
+          await connectedBrowser.close();
+        } catch {
+          // Ignore if CDP already disconnected
+        }
+        await this.terminateChild(child, userDataDir, !persistentRequested, recordPath);
+      };
+
+      return { record, process: child, browser: connectedBrowser, context, close };
     } catch (error) {
+      if (browser) {
+        await browser.close().catch(() => undefined);
+      }
       await this.terminateChild(child, userDataDir, !persistentRequested, recordPath);
       throw error;
     }
-
-    const context =
-      browser.contexts()[0] ??
-      (await browser.newContext({
-        viewport: { width: 1366, height: 900 },
-        locale: 'en-IN',
-        ignoreHTTPSErrors: false,
-      }));
-
-    let closed = false;
-    const close = async () => {
-      if (closed) return;
-      closed = true;
-      try {
-        await browser.close();
-      } catch {
-        // Ignore if CDP already disconnected
-      }
-      await this.terminateChild(child, userDataDir, !persistentRequested, recordPath);
-    };
-
-    return { record, process: child, browser, context, close };
   }
 
   private static async waitForDevToolsEndpoint(
@@ -298,10 +354,10 @@ export class ChromiumLauncher {
   ): Promise<string> {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      if (child.exitCode !== null) {
+      if (child.exitCode !== null || child.signalCode !== null) {
         const stderrTail = getStderr().slice(-800);
         throw new Error(
-          `Chromium exited prematurely with code ${child.exitCode}${stderrTail ? `: ${stderrTail}` : ''}`,
+          `Chromium exited prematurely with code ${child.exitCode ?? child.signalCode}${stderrTail ? `: ${stderrTail}` : ''}`,
         );
       }
 
@@ -338,27 +394,32 @@ export class ChromiumLauncher {
     ephemeral: boolean,
     recordPath: string,
   ): Promise<void> {
-    if (child.exitCode === null && child.pid) {
-      try {
-        child.kill('SIGTERM');
-      } catch {
-        // ignore
-      }
+    if (child.exitCode === null && child.signalCode === null && child.pid) {
       await new Promise<void>((resolveWait) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolveWait();
+        };
         const timer = setTimeout(() => {
-          if (child.exitCode === null && child.pid) {
+          if (child.exitCode === null && child.signalCode === null && child.pid) {
             try {
               child.kill('SIGKILL');
             } catch {
               // ignore
             }
           }
-          resolveWait();
+          finish();
         }, 2500);
-        child.once('exit', () => {
-          clearTimeout(timer);
-          resolveWait();
-        });
+        child.once('exit', finish);
+        child.once('close', finish);
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          finish();
+        }
       });
     }
 

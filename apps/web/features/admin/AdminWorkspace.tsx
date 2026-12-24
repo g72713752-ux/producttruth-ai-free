@@ -66,22 +66,28 @@ export function AdminWorkspace({ activeSection }: { activeSection: AdminSection 
     dailyReviews: 40,
   });
   const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   async function refresh() {
-    const [ov, jb, us, pr, lg, hl] = await Promise.all([
-      apiFetch<typeof overview>('/admin/overview'),
-      apiFetch<{ items: typeof jobs }>('/admin/jobs'),
-      apiFetch<{ items: typeof users }>('/admin/users'),
-      apiFetch<{ providers: typeof providers }>('/admin/providers'),
-      apiFetch<{ items: typeof auditLogs }>('/admin/audit-logs'),
-      apiFetch<Record<string, unknown>>('/admin/system-health'),
-    ]);
-    setOverview(ov);
-    setJobs(jb.items);
-    setUsers(us.items);
-    setProviders(pr.providers);
-    setAuditLogs(lg.items);
-    setHealth(hl);
+    try {
+      const [ov, jb, us, pr, lg, hl] = await Promise.all([
+        apiFetch<typeof overview>('/admin/overview'),
+        apiFetch<{ items: typeof jobs }>('/admin/jobs'),
+        apiFetch<{ items: typeof users }>('/admin/users'),
+        apiFetch<{ providers: typeof providers }>('/admin/providers'),
+        apiFetch<{ items: typeof auditLogs }>('/admin/audit-logs'),
+        apiFetch<Record<string, unknown>>('/admin/system-health'),
+      ]);
+      setOverview(ov);
+      setJobs(jb.items);
+      setUsers(us.items);
+      setProviders(pr.providers);
+      setAuditLogs(lg.items);
+      setHealth(hl);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load admin data.');
+    }
   }
 
   useEffect(() => {
@@ -89,27 +95,37 @@ export function AdminWorkspace({ activeSection }: { activeSection: AdminSection 
   }, []);
 
   async function toggleKillSwitch(enable: boolean) {
-    if (enable) {
-      await apiFetch('/admin/scraping/kill-switch', {
-        method: 'POST',
-        body: JSON.stringify({ reason: killReason }),
-      });
-      setNotice('Global scraping kill switch activated.');
-    } else {
-      await apiFetch('/admin/scraping/resume', { method: 'POST' });
-      setNotice('Global scraping resumed.');
+    try {
+      if (enable) {
+        await apiFetch('/admin/scraping/kill-switch', {
+          method: 'POST',
+          body: JSON.stringify({ reason: killReason }),
+        });
+        setNotice('Global scraping kill switch activated.');
+      } else {
+        await apiFetch('/admin/scraping/resume', { method: 'POST' });
+        setNotice('Global scraping resumed.');
+      }
+      setError(null);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update kill switch.');
     }
-    await refresh();
   }
 
   async function handleSaveQuotas(e: React.FormEvent) {
     e.preventDefault();
-    await apiFetch('/admin/quotas', {
-      method: 'PATCH',
-      body: JSON.stringify(quotaForm),
-    });
-    setNotice('Free-tier quotas updated.');
-    await refresh();
+    try {
+      await apiFetch('/admin/quotas', {
+        method: 'PATCH',
+        body: JSON.stringify(quotaForm),
+      });
+      setNotice('Free-tier quotas updated.');
+      setError(null);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update quotas.');
+    }
   }
 
   return (
@@ -117,7 +133,7 @@ export function AdminWorkspace({ activeSection }: { activeSection: AdminSection 
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h1 className="text-2xl font-bold">ProductTruth Admin Console</h1>
+            <h1 className="text-2xl font-bold">EMPIRIC Admin Console</h1>
             <p className="text-xs text-slate-500">
               Operational telemetry, provider health, quota enforcement, and kill-switch controls
             </p>
@@ -142,6 +158,11 @@ export function AdminWorkspace({ activeSection }: { activeSection: AdminSection 
         {notice && (
           <div className="rounded-lg bg-sky-50 p-3 text-xs text-sky-900 dark:bg-sky-950/40 dark:text-sky-200">
             {notice}
+          </div>
+        )}
+        {error && (
+          <div role="alert" className="rounded-lg bg-red-50 p-3 text-xs text-red-700">
+            {error}
           </div>
         )}
 

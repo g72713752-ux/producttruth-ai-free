@@ -5,14 +5,11 @@ import type {
   ProductAspectSummaryRow,
   TruthScoreRow,
 } from '@producttruth/database-types';
+import type { Marketplace } from '@producttruth/shared-contracts';
 import type { MemoryManager } from '@producttruth/hermes-memory';
+import type { EvidenceReviewRecord } from '../evidence/evidence.types';
 
-export interface VerifiedCitation {
-  reviewId: string;
-  rating: number | null;
-  reviewDate: string | null;
-  snippet: string;
-}
+export type VerifiedCitation = Omit<EvidenceReviewRecord, 'overlap'>;
 
 export interface AgentExecutedToolEvent {
   toolCallId: string;
@@ -50,6 +47,7 @@ export type AgentStreamEvent =
       type: 'assistant_delta';
       runId: string;
       delta: string;
+      replace?: boolean;
     }
   | {
       type: 'assistant_completed';
@@ -81,6 +79,8 @@ export interface ToolExecutionContext {
   manager: MemoryManager;
   defaultToolTimeoutMs: number;
   allowedOrigins?: string[];
+  currentProductIds?: string[];
+  currentQuestion?: string;
 }
 
 export interface RegisteredAgentTool {
@@ -96,16 +96,12 @@ export interface RegisteredAgentTool {
     success: boolean;
     summary: string;
     output: string;
+    evidence?: EvidenceReviewRecord[];
+    productIds?: string[];
   }>;
 }
 
-export interface GroundingContextCandidate {
-  reviewId: string;
-  rating: number | null;
-  reviewDate: string | null;
-  snippet: string;
-  overlap: number;
-}
+export type GroundingContextCandidate = EvidenceReviewRecord;
 
 export interface RunAgentTurnParams {
   userId: string;
@@ -113,7 +109,16 @@ export interface RunAgentTurnParams {
   conversation: AssistantConversationRow;
   productIds: string[];
   question: string;
+  sourceIds: Marketplace[];
+  sourceSelection: 'automatic' | 'selected';
   aiProvider: AIProvider;
+  localAnswer?: string;
+  direct?: boolean;
+  memoryOff?: boolean;
+  requestId?: string;
+  trace?: string[];
+  workflowEvents?: AgentExecutedToolEvent[];
+  context?: string;
   candidateReviews: GroundingContextCandidate[];
   aspectStats: ProductAspectSummaryRow[];
   truthScores: TruthScoreRow[];

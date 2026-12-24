@@ -50,8 +50,13 @@ export class MemoryRetentionService {
         retainedCount++;
         continue;
       }
-      await this.writer.deleteMemory(mem.id).catch(() => undefined);
-      deletedIds.push(mem.id);
+      try {
+        await this.writer.deleteMemory(mem.id);
+        deletedIds.push(mem.id);
+      } catch {
+        // Failed deletion means the memory is still present; do not report it as deleted.
+        retainedCount++;
+      }
     }
 
     return { deletedIds, retainedCount };

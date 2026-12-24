@@ -1,9 +1,15 @@
 import http from 'node:http';
-import { loadConfig } from '@producttruth/config';
+import { createClient } from '@supabase/supabase-js';
+import type { AppConfig } from '@producttruth/config';
+import { hasLiveSupabaseConfig, loadConfig } from '@producttruth/config';
+import type { Database } from '@producttruth/database-types';
 import { createLogger } from '@producttruth/logger';
 import { QUEUE_NAMES } from '@producttruth/shared-contracts';
+import { createWorkerBrowserModule } from './browser/index.js';
+import { SupabasePipelineBackend } from './pipeline/index.js';
+import { createWorkerQueueHandler } from './pipeline/queue-handler.js';
 import { createBullMQWorkerRuntime, type WorkerRuntime } from './queues/worker-runtime.js';
-import { createStagehandModule, type StagehandModuleContext } from './stagehand/index.js';
+import type { StagehandModuleContext } from './stagehand/index.js';
 
 export {
   AnalysisJobPayloadSchema,
@@ -16,14 +22,33 @@ export {
   validateRedisUrl,
 } from './queues/worker-runtime.js';
 
+type WorkerHealthModule =
+  | StagehandModuleContext
+  | Pick<
+      ReturnType<typeof createWorkerBrowserModule>,
+      'getHealth' | 'resourceManager' | 'sessionManager'
+    >;
+
+export function createStandaloneWorkerSupabaseBackend(config: AppConfig): SupabasePipelineBackend {
+  if (!hasLiveSupabaseConfig(config)) {
+    throw new Error(
+      'Standalone worker requires SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, and SUPABASE_SECRET_KEY; refusing silent local-memory fallback.',
+    );
+  }
+  const client = createClient<Database>(config.SUPABASE_URL, config.SUPABASE_SECRET_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  return new SupabasePipelineBackend(client);
+}
+
 export function startWorkerHealthServer(
   port: number,
   startedAt: string,
-  stagehandModule?: StagehandModuleContext | null,
+  healthModule?: WorkerHealthModule | null,
 ): http.Server {
   const server = http.createServer((req, res) => {
     if (req.url === '/health/live' || req.url === '/health/ready') {
-      const browserHealth = stagehandModule ? stagehandModule.getHealth() : null;
+      const browserHealth = healthModule ? healthModule.getHealth() : null;
       const statusCode =
         req.url === '/health/ready' && browserHealth && !browserHealth.healthy ? 503 : 200;
       res.writeHead(statusCode, { 'Content-Type': 'application/json' });
@@ -56,67 +81,57 @@ async function bootstrap() {
     level: config.LOG_LEVEL,
   });
 
-  const stagehandModule = config.STAGEHAND_ENABLED ? createStagehandModule(config) : null;
+  if (config.QUEUE_MODE === 'bullmq' && config.PERSISTENCE_MODE !== 'supabase') {
+    throw new Error(
+      'Standalone BullMQ worker requires PERSISTENCE_MODE=supabase; refusing silent fallback to local-memory.',
+    );
+  }
+
+  const supabaseBackend =
+    config.PERSISTENCE_MODE === 'supabase' ? createStandaloneWorkerSupabaseBackend(config) : null;
+
+  if (supabaseBackend) {
+    await supabaseBackend.ping(4000);
+  }
+
+  const browserModule =
+    config.BROWSER_ENABLED || config.SCRAPING_PROVIDER === 'browser'
+      ? createWorkerBrowserModule(config, {
+          supabase: supabaseBackend ? supabaseBackend.getClient() : null,
+        })
+      : null;
+
   const startedAt = new Date().toISOString();
-  const server = startWorkerHealthServer(config.WORKER_HEALTH_PORT, startedAt, stagehandModule);
+  const server = startWorkerHealthServer(config.WORKER_HEALTH_PORT, startedAt, browserModule);
 
   let runtime: WorkerRuntime | null = null;
   if (config.QUEUE_MODE === 'bullmq') {
     runtime = createBullMQWorkerRuntime({
       config,
       logger,
-      handler: async (queueName, job) => {
-        if (queueName === QUEUE_NAMES.PRODUCT_SCRAPE && stagehandModule) {
-          const payload = job.data as {
-            marketplace?: 'amazon' | 'flipkart';
-            countryCode?: string;
-            productExternalId?: string;
-            canonicalUrl?: string;
-            maxReviews?: number;
-            idempotencyKey?: string;
-          };
-          if (payload.canonicalUrl && payload.marketplace && payload.productExternalId) {
-            const run = await stagehandModule.provider.start({
-              marketplace: payload.marketplace,
-              countryCode: payload.countryCode ?? 'IN',
-              productExternalId: payload.productExternalId,
-              canonicalUrl: payload.canonicalUrl,
-              maxReviews: payload.maxReviews ?? config.STAGEHAND_MAX_REVIEWS_PER_PRODUCT,
-              idempotencyKey: payload.idempotencyKey ?? String(job.id ?? Date.now()),
-            });
-            const details = stagehandModule.provider.getRunDetails(run.runId);
-            return {
-              processed: true,
-              queueName,
-              jobId: job.id,
-              scrapingRunId: run.runId,
-              status: run.status,
-              checkpoints: details?.checkpoints ?? [],
-              metrics: details?.metrics ?? null,
-            };
-          }
-        }
-        logger.info('Worker dispatched stage processor', {
-          stage: queueName,
-          job_id: String(job.id ?? ''),
-        });
-        return { processed: true, queueName, jobId: job.id };
-      },
+      handler: createWorkerQueueHandler({
+        config,
+        logger,
+        browserModule,
+        supabaseBackend,
+      }),
     });
   }
 
   logger.info('ProductTruth Worker started', {
     healthPort: config.WORKER_HEALTH_PORT,
+    persistenceMode: config.PERSISTENCE_MODE,
     queueMode: config.QUEUE_MODE,
     concurrency: config.WORKER_CONCURRENCY,
     stagehandEnabled: config.STAGEHAND_ENABLED,
-    browserProvider: config.STAGEHAND_BROWSER_PROVIDER,
+    browserEnabled: config.BROWSER_ENABLED,
+    browserProvider: config.BROWSER_PROVIDER,
   });
 
   const heartbeat = setInterval(() => {
     logger.debug('Worker heartbeat', {
       stage: 'HEARTBEAT',
-      activeBrowsers: stagehandModule?.resourceManager.activeCount ?? 0,
+      activeBrowsers: browserModule?.resourceManager.activeCount ?? 0,
     });
   }, config.WORKER_HEARTBEAT_INTERVAL_MS);
 
@@ -125,6 +140,13 @@ async function bootstrap() {
     clearInterval(heartbeat);
     if (runtime) {
       await runtime.closeAll();
+    }
+    if (browserModule) {
+      await browserModule.sessionManager.closeAllSessions('Worker shutdown').catch((error) => {
+        logger.warn('Failed to close browser sessions during shutdown', {
+          errorMessage: error instanceof Error ? error.message : String(error),
+        });
+      });
     }
     server.close(() => {
       process.exit(0);

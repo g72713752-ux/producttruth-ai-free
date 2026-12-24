@@ -3,20 +3,15 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Queue } from 'bullmq';
-import {
-  GeminiAIProvider,
-  MockAIProvider,
-  OpenAICompatibleAIProvider,
-  ProductIntelligencePipeline,
-  type AIProvider,
-} from '@producttruth/ai-contracts';
-import { hasLiveAIConfig, hasLiveStagehandConfig } from '@producttruth/config';
+import { ProductIntelligencePipeline, type AIProvider } from '@producttruth/ai-contracts';
+import { hasLiveBrowserConfig, hasLiveStagehandConfig } from '@producttruth/config';
 import { createLogger } from '@producttruth/logger';
 import { calculateTruthScore, type ScoringReviewInput } from '@producttruth/scoring-engine';
 import {
   createReviewNormalizer,
   FixtureScrapingProvider,
   ReviewQualityEngine,
+  type QualityAssessment,
   type ScrapingProvider,
 } from '@producttruth/scraping-contracts';
 import {
@@ -25,8 +20,11 @@ import {
   type JobStatus,
   type Marketplace,
 } from '@producttruth/shared-contracts';
-import { pingWorkerRedis, validateRedisUrl } from '@producttruth/worker';
+import { resolveFinalJobStatus, resolvePipelineAIProvider } from '@producttruth/worker/pipeline';
+import { pingWorkerRedis, validateRedisUrl } from '@producttruth/worker/runtime';
+import type { WorkerBrowserModuleContext } from '@producttruth/worker/browser';
 import type { StagehandModuleContext } from '@producttruth/worker/stagehand';
+import { loadWorkerBrowserPackage } from './browser-loader';
 import { loadStagehandPackage } from './stagehand-loader';
 import { sha256Hex } from '../common/crypto';
 import { DataStoreService } from '../common/data-store.service';
@@ -46,6 +44,7 @@ export class PipelineRunnerService implements OnModuleDestroy {
   private readonly logger = createLogger({ service: 'api-pipeline-runner' });
   private bullQueue: Queue | null = null;
   private stagehandModule: StagehandModuleContext | null = null;
+  private browserModule: WorkerBrowserModuleContext | null = null;
   private stagehandFixtureOrigin: string | undefined;
 
   constructor(
@@ -69,11 +68,18 @@ export class PipelineRunnerService implements OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     await this.bullQueue?.close();
+    if (this.browserModule) {
+      await this.browserModule.sessionManager
+        .closeAllSessions('API shutdown')
+        .catch(() => undefined);
+      this.browserModule = null;
+    }
   }
 
   configureStagehandFixtureOrigin(origin?: string): void {
     this.stagehandFixtureOrigin = origin;
     this.stagehandModule = null;
+    this.browserModule = null;
   }
 
   async getStagehandModule(): Promise<StagehandModuleContext> {
@@ -86,29 +92,58 @@ export class PipelineRunnerService implements OnModuleDestroy {
     return this.stagehandModule;
   }
 
-  async getBrowserHealth() {
-    if (!hasLiveStagehandConfig(this.store.config)) {
-      return {
-        healthy: this.store.config.SCRAPING_PROVIDER === 'fixture',
-        provider: this.store.config.SCRAPING_PROVIDER,
-        browserProvider: this.store.config.STAGEHAND_BROWSER_PROVIDER,
-        activeBrowsers: 0,
-        maxConcurrency: this.store.config.STAGEHAND_BROWSER_MAX_CONCURRENCY,
-        memoryRssMb: Math.round((process.memoryUsage().rss / 1024 / 1024) * 10) / 10,
-        message:
-          this.store.config.SCRAPING_PROVIDER === 'fixture'
-            ? 'Running in fixture sample mode (Stagehand live browser disabled).'
-            : 'Stagehand browser runtime disabled.',
-        checkedAt: new Date().toISOString(),
-      };
+  async getBrowserModule(): Promise<WorkerBrowserModuleContext> {
+    if (!this.browserModule) {
+      const pkg = await loadWorkerBrowserPackage();
+      this.browserModule = pkg.createWorkerBrowserModule(this.store.config, {
+        allowedFixtureOrigin: this.stagehandFixtureOrigin,
+      });
     }
-    const mod = await this.getStagehandModule();
-    return mod.getHealth();
+    return this.browserModule;
+  }
+
+  async getBrowserHealth() {
+    if (hasLiveStagehandConfig(this.store.config)) {
+      const mod = await this.getStagehandModule();
+      return mod.getHealth();
+    }
+    if (hasLiveBrowserConfig(this.store.config)) {
+      const mod = await this.getBrowserModule();
+      return mod.getHealth();
+    }
+    return {
+      healthy: this.store.config.SCRAPING_PROVIDER === 'fixture',
+      provider: this.store.config.SCRAPING_PROVIDER,
+      browserProvider:
+        this.store.config.SCRAPING_PROVIDER === 'browser'
+          ? this.store.config.BROWSER_PROVIDER
+          : this.store.config.STAGEHAND_BROWSER_PROVIDER,
+      activeBrowsers: 0,
+      maxConcurrency:
+        this.store.config.SCRAPING_PROVIDER === 'browser'
+          ? this.store.config.BROWSER_MAX_CONCURRENCY
+          : this.store.config.STAGEHAND_BROWSER_MAX_CONCURRENCY,
+      memoryRssMb: Math.round((process.memoryUsage().rss / 1024 / 1024) * 10) / 10,
+      message:
+        this.store.config.SCRAPING_PROVIDER === 'fixture'
+          ? 'Running in fixture sample mode (live browser disabled).'
+          : 'Live browser runtime disabled.',
+      checkedAt: new Date().toISOString(),
+    };
   }
 
   async enqueueAnalysisJob(jobId: string): Promise<void> {
     if (this.bullQueue) {
       await pingWorkerRedis(this.store.config.REDIS_URL, 1000);
+      // BullMQ deduplicates by jobId. A failed/completed job with the same id would otherwise
+      // absorb a manual retry and never execute, so remove terminal entries before re-adding.
+      const existing = await this.bullQueue.getJob(jobId);
+      if (existing) {
+        const state = await existing.getState();
+        if (state === 'failed' || state === 'completed') {
+          await existing.remove();
+        }
+      }
       await this.bullQueue.add(
         'execute-analysis',
         { analysisJobId: jobId },
@@ -157,21 +192,50 @@ export class PipelineRunnerService implements OnModuleDestroy {
       this.transitionJob(jobId, 'SCRAPING', 25);
 
       const scrapingProvider = await this.resolveScrapingProvider(job.mode as AnalysisMode);
+      const effectiveMaxReviews =
+        scrapingProvider.name === 'hermes-browser'
+          ? Math.max(
+              1,
+              Math.min(
+                job.requested_review_limit,
+                this.store.config.BROWSER_MAX_REVIEWS_PER_PRODUCT,
+              ),
+            )
+          : job.requested_review_limit;
       const run = await scrapingProvider.start({
         marketplace: listing.marketplace,
         countryCode: listing.country_code,
         productExternalId: listing.external_product_id,
         canonicalUrl: listing.canonical_url,
-        maxReviews: job.requested_review_limit,
+        maxReviews: effectiveMaxReviews,
         idempotencyKey: job.idempotency_key,
+        ...(scrapingProvider.name === 'hermes-browser'
+          ? {
+              headlessOverride: this.store.config.BROWSER_HEADLESS,
+              captureScreenshots: false,
+              metadata: { analysisJobId: jobId },
+            }
+          : {}),
       });
 
       const scrapingJobId = this.store.newId();
+      const scrapingRunId = this.store.newId();
       const now = new Date().toISOString();
       const stagehandDetails =
         scrapingProvider.name === 'stagehand'
           ? (await this.getStagehandModule()).provider.getRunDetails(run.runId)
           : undefined;
+      const browserDetails =
+        scrapingProvider.name === 'hermes-browser'
+          ? (await this.getBrowserModule()).provider.getRunDetails(run.runId)
+          : undefined;
+      const scrapingDetails = stagehandDetails ?? browserDetails;
+      const browserProviderName =
+        scrapingProvider.name === 'stagehand'
+          ? this.store.config.STAGEHAND_BROWSER_PROVIDER
+          : scrapingProvider.name === 'hermes-browser'
+            ? this.store.config.BROWSER_PROVIDER
+            : null;
 
       this.store.mutateLocalState((state) => {
         state.scrapingJobs.push({
@@ -184,19 +248,21 @@ export class PipelineRunnerService implements OnModuleDestroy {
           status: run.status,
           requested_limit: job.requested_review_limit,
           idempotency_key: `${job.idempotency_key}:scrape`,
-          browser_provider:
+          browser_provider: browserProviderName,
+          current_page_number: scrapingDetails?.checkpoints.length ?? 0,
+          failed_review_count: scrapingDetails?.invalidRecords.length ?? 0,
+          blocked_reason: scrapingDetails?.blockedReason ?? null,
+          stagehand_version:
             scrapingProvider.name === 'stagehand'
-              ? this.store.config.STAGEHAND_BROWSER_PROVIDER
-              : null,
-          current_page_number: stagehandDetails?.checkpoints.length ?? 0,
-          failed_review_count: stagehandDetails?.invalidRecords.length ?? 0,
-          blocked_reason: stagehandDetails?.blockedReason ?? null,
-          stagehand_version: scrapingProvider.name === 'stagehand' ? '4.5.0' : null,
+              ? '4.5.0'
+              : scrapingProvider.name === 'hermes-browser'
+                ? 'hermes-cdp-1.0.0'
+                : null,
           created_at: now,
           updated_at: now,
         });
         state.scrapingRuns.push({
-          id: this.store.newId(),
+          id: scrapingRunId,
           scraping_job_id: scrapingJobId,
           provider: scrapingProvider.name,
           actor_id: run.actorId,
@@ -207,25 +273,30 @@ export class PipelineRunnerService implements OnModuleDestroy {
           started_at: run.startedAt,
           finished_at: run.status === 'SUCCEEDED' || run.status === 'FAILED' ? now : null,
           estimated_cost: run.estimatedCostUsd,
-          actual_cost: run.provider === 'fixture' || run.provider === 'stagehand' ? 0 : null,
+          actual_cost:
+            run.provider === 'fixture' ||
+            run.provider === 'stagehand' ||
+            run.provider === 'hermes-browser'
+              ? 0
+              : null,
           currency: 'USD',
-          error_code: stagehandDetails?.status === 'BLOCKED' ? 'ACCESS_BLOCKED' : null,
-          error_message: stagehandDetails?.blockedReason ?? null,
+          error_code: scrapingDetails?.status === 'BLOCKED' ? 'ACCESS_BLOCKED' : null,
+          error_message: scrapingDetails?.blockedReason ?? null,
           created_at: now,
         });
 
-        if (stagehandDetails) {
+        if (scrapingDetails) {
           const browserSessionRowId = this.store.newId();
           state.browserSessions.push({
             id: browserSessionRowId,
             scraping_job_id: scrapingJobId,
-            browser_provider: this.store.config.STAGEHAND_BROWSER_PROVIDER,
+            browser_provider: browserProviderName,
             provider_session_id: null,
-            state: stagehandDetails.status === 'BLOCKED' ? 'FAILED' : 'CLOSED',
+            state: scrapingDetails.status === 'BLOCKED' ? 'FAILED' : 'CLOSED',
             started_at: run.startedAt,
             last_active_at: now,
             closed_at: now,
-            failure_reason: stagehandDetails.blockedReason ?? null,
+            failure_reason: scrapingDetails.blockedReason ?? null,
             created_at: now,
           });
           state.browserRuns.push({
@@ -235,19 +306,19 @@ export class PipelineRunnerService implements OnModuleDestroy {
             marketplace: listing.marketplace,
             adapter_version: 'v1.0.0',
             extraction_version: 'v1.0.0',
-            status: stagehandDetails.status,
-            pages_processed: stagehandDetails.metrics.pagesProcessed,
-            reviews_extracted: stagehandDetails.metrics.reviewsExtracted,
-            reviews_validated: stagehandDetails.metrics.reviewsValidated,
-            browser_startup_ms: stagehandDetails.metrics.browserStartupMs,
-            navigation_ms: stagehandDetails.metrics.navigationMs,
-            extract_ms: stagehandDetails.metrics.extractMs,
-            observe_ms: stagehandDetails.metrics.observeMs,
-            model_tokens_total: stagehandDetails.metrics.modelTokensTotal,
-            blocked_reason: stagehandDetails.blockedReason ?? null,
+            status: scrapingDetails.status,
+            pages_processed: scrapingDetails.metrics.pagesProcessed,
+            reviews_extracted: scrapingDetails.metrics.reviewsExtracted,
+            reviews_validated: scrapingDetails.metrics.reviewsValidated,
+            browser_startup_ms: scrapingDetails.metrics.browserStartupMs,
+            navigation_ms: scrapingDetails.metrics.navigationMs,
+            extract_ms: scrapingDetails.metrics.extractMs,
+            observe_ms: scrapingDetails.metrics.observeMs,
+            model_tokens_total: scrapingDetails.metrics.modelTokensTotal,
+            blocked_reason: scrapingDetails.blockedReason ?? null,
             created_at: now,
           });
-          for (const cp of stagehandDetails.checkpoints) {
+          for (const cp of scrapingDetails.checkpoints) {
             state.scrapingPageCheckpoints.push({
               id: this.store.newId(),
               scraping_job_id: scrapingJobId,
@@ -309,7 +380,7 @@ export class PipelineRunnerService implements OnModuleDestroy {
       this.store.mutateLocalState((state) => {
         state.rawDatasetFiles.push({
           id: rawFileId,
-          scraping_run_id: null,
+          scraping_run_id: scrapingRunId,
           product_listing_id: listing.id,
           storage_bucket: 'raw-datasets',
           storage_path: rawStoragePath,
@@ -379,10 +450,13 @@ export class PipelineRunnerService implements OnModuleDestroy {
 
       const qualityEngine = new ReviewQualityEngine();
       const assessments = qualityEngine.assessBatch(acceptedNormalized);
+      const qualityByPersistedId = new Map<string, QualityAssessment>();
+      const seenQualityReviewIds = new Set<string>();
 
       this.store.mutateLocalState((state) => {
         // Persist accepted reviews idempotently (upsert by source_review_id or content_hash)
         for (const item of acceptedNormalized) {
+          const originalId = item.id;
           const existing = state.reviews.find(
             (r) =>
               r.product_listing_id === listing.id &&
@@ -414,8 +488,10 @@ export class PipelineRunnerService implements OnModuleDestroy {
             item.id = persistedId;
           }
 
-          const quality = assessments.get(item.id) ?? Array.from(assessments.values())[0];
-          if (quality) {
+          const quality = assessments.get(originalId) ?? assessments.get(persistedId);
+          if (quality && !seenQualityReviewIds.has(persistedId)) {
+            seenQualityReviewIds.add(persistedId);
+            qualityByPersistedId.set(persistedId, quality);
             state.reviewQualityChecks.push({
               id: this.store.newId(),
               review_id: persistedId,
@@ -433,11 +509,11 @@ export class PipelineRunnerService implements OnModuleDestroy {
       if (this.isJobCancelled(jobId)) return;
       this.transitionJob(jobId, 'ANALYZING', 82);
 
-      const aiProvider = this.resolveAIProvider();
+      const aiProvider = this.resolveAIProvider(job.mode === 'sample');
       const intelligence = new ProductIntelligencePipeline(aiProvider);
 
       const intelligenceInputs = acceptedNormalized.map((item) => {
-        const q = assessments.get(item.id) ?? {
+        const q = qualityByPersistedId.get(item.id) ?? {
           classification: 'QUALIFIED' as const,
           reasonCodes: [],
         };
@@ -477,6 +553,32 @@ export class PipelineRunnerService implements OnModuleDestroy {
       });
 
       this.store.mutateLocalState((state) => {
+        // Retry idempotency: clear any partial prior derived rows for this analysis job.
+        const oldAnalysisIds = new Set(
+          state.reviewAnalyses.filter((a) => a.analysis_job_id === jobId).map((a) => a.id),
+        );
+        const oldTruthScoreIds = new Set(
+          state.truthScores.filter((t) => t.analysis_job_id === jobId).map((t) => t.id),
+        );
+        state.reviewQualityChecks = state.reviewQualityChecks.filter(
+          (q) => q.analysis_job_id !== jobId,
+        );
+        state.reviewAspects = state.reviewAspects.filter(
+          (ra) => !oldAnalysisIds.has(ra.review_analysis_id),
+        );
+        state.reviewAnalyses = state.reviewAnalyses.filter((a) => a.analysis_job_id !== jobId);
+        state.productAspectSummaries = state.productAspectSummaries.filter(
+          (p) => p.analysis_job_id !== jobId,
+        );
+        state.productInsights = state.productInsights.filter((i) => i.analysis_job_id !== jobId);
+        state.truthScores = state.truthScores.filter((t) => t.analysis_job_id !== jobId);
+        state.scoreSnapshots = state.scoreSnapshots.filter(
+          (s) => !oldTruthScoreIds.has(s.truth_score_id),
+        );
+        state.usageLedger = state.usageLedger.filter(
+          (u) => !(u.analysis_job_id === jobId && u.resource_type === 'ai_inference'),
+        );
+
         const analysisIdByReview = new Map<string, string>();
         for (const s of sentiments) {
           const analysisId = this.store.newId();
@@ -556,7 +658,7 @@ export class PipelineRunnerService implements OnModuleDestroy {
 
       const sentimentMap = new Map(sentiments.map((s) => [s.reviewId, s]));
       const scoringReviews: ScoringReviewInput[] = acceptedNormalized.map((item) => {
-        const quality = assessments.get(item.id) ?? {
+        const quality = qualityByPersistedId.get(item.id) ?? {
           classification: 'QUALIFIED' as const,
           qualityScore: 70,
         };
@@ -666,7 +768,7 @@ export class PipelineRunnerService implements OnModuleDestroy {
       });
 
       if (job.mode !== 'sample') {
-        this.budgetQuota.recordLiveUsage({
+        await this.budgetQuota.recordLiveUsage({
           userId: job.user_id,
           analysisJobId: jobId,
           provider: scrapingProvider.name,
@@ -676,8 +778,8 @@ export class PipelineRunnerService implements OnModuleDestroy {
         });
       }
 
-      const finalJobStatus: JobStatus =
-        rejectedCount > 0 && rawItems.length === 0 ? 'PARTIAL' : 'COMPLETED';
+      // PARTIAL when the scrape was empty or nothing was accepted after normalization.
+      const finalJobStatus = resolveFinalJobStatus(rawItems.length, acceptedNormalized.length);
       this.transitionJob(jobId, finalJobStatus, 100);
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Pipeline execution error';
@@ -714,33 +816,21 @@ export class PipelineRunnerService implements OnModuleDestroy {
       return (await this.getStagehandModule()).provider;
     }
 
-    // Explicit fixture mode when SCRAPING_PROVIDER=fixture and Stagehand is disabled
+    if (hasLiveBrowserConfig(this.store.config)) {
+      return (await this.getBrowserModule()).provider;
+    }
+
+    if (this.store.config.NODE_ENV !== 'test') {
+      throw new Error(
+        'Live browser collection requires SCRAPING_PROVIDER=stagehand (with STAGEHAND_ENABLED=true) or SCRAPING_PROVIDER=browser (with BROWSER_ENABLED=true); refusing silent fallback to sample fixtures.',
+      );
+    }
+    // Test-only fixture fallback when no live browser configuration is present
     return new FixtureScrapingProvider(resolveFixturesDir());
   }
 
-  resolveAIProvider(): AIProvider {
-    if (hasLiveAIConfig(this.store.config)) {
-      if (
-        this.store.config.AI_PROVIDER === 'openai' ||
-        this.store.config.AI_PROVIDER === 'tokenrouter'
-      ) {
-        return new OpenAICompatibleAIProvider({
-          providerId: this.store.config.AI_PROVIDER,
-          apiKey: this.store.config.OPENAI_API_KEY,
-          baseUrl: this.store.config.OPENAI_BASE_URL,
-          model: this.store.config.AI_MODEL,
-          timeoutMs: this.store.config.AI_REQUEST_TIMEOUT_MS,
-        });
-      }
-      if (this.store.config.AI_PROVIDER === 'gemini') {
-        return new GeminiAIProvider({
-          apiKey: this.store.config.GEMINI_API_KEY,
-          model: this.store.config.AI_MODEL,
-          timeoutMs: this.store.config.AI_REQUEST_TIMEOUT_MS,
-        });
-      }
-    }
-    return new MockAIProvider();
+  resolveAIProvider(sampleMode = false): AIProvider {
+    return resolvePipelineAIProvider(this.store.config, undefined, { sampleMode });
   }
 
   private getJobOrThrow(jobId: string) {

@@ -166,6 +166,8 @@ async function runSingleMarketplaceDiagnostic(params: {
     }
   } catch (error) {
     collector.recordPrimaryError('unknown', error);
+  } finally {
+    await mod.sessionManager.closeAllSessions('Diagnostics completed').catch(() => {});
   }
 
   return collector.buildResult(persistenceUsed);

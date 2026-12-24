@@ -253,4 +253,28 @@ describe('Hermes Persistent Memory Unit & Security Suite', () => {
     expect(nativeSave.success).toBe(true);
     await mgrWithFailExt.shutdown();
   });
+
+  it('prevents path traversal, delimiter injection, and $-pattern corruption in memory entries', async () => {
+    const traversalStore = new MemoryStore({ dataDir: rootDir, ownerId: '..', profileId: '..' });
+    expect(traversalStore.memoryDir.startsWith(rootDir)).toBe(true);
+
+    const store = new MemoryStore({ dataDir: rootDir, ownerId: 'user-hardening' });
+    store.loadFromDisk();
+    const injected = await store.applyBatch({
+      target: 'memory',
+      operations: [{ action: 'add', content: `Line one${ENTRY_DELIMITER}Line two` }],
+    });
+    expect(injected.success).toBe(false);
+
+    await store.applyBatch({
+      target: 'memory',
+      operations: [{ action: 'add', content: 'Price is 10 dollars' }],
+    });
+    const patched = await store.applyBatch({
+      target: 'memory',
+      operations: [{ action: 'patch', old_text: '10 dollars', content: '20 $& dollars' }],
+    });
+    expect(patched.success).toBe(true);
+    expect(store.entriesFor('memory')).toContain('Price is 20 $& dollars');
+  });
 });

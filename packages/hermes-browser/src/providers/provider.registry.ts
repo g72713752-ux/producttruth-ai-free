@@ -4,6 +4,7 @@ import type {
   BrowserProviderSessionMetadata,
   BrowserRuntimeSettings,
 } from '../types.js';
+import { BrowserUrlPolicy } from '../security/url-policy.js';
 
 export class BrowserProviderConfigError extends Error {
   constructor(message: string) {
@@ -198,6 +199,29 @@ export class FirecrawlCloudProvider implements BrowserProviderAdapter {
     return Boolean(this.settings.firecrawlApiKey?.trim());
   }
 
+  private resolveFirecrawlBaseUrl(): string {
+    const raw = (this.settings.firecrawlApiUrl || 'https://api.firecrawl.dev').replace(/\/+$/, '');
+    let parsed: URL;
+    try {
+      parsed = new URL(raw);
+    } catch {
+      throw new BrowserProviderConfigError('FIRECRAWL_API_URL must be a valid HTTPS URL.');
+    }
+    if (parsed.protocol !== 'https:') {
+      throw new BrowserProviderConfigError('FIRECRAWL_API_URL must use HTTPS.');
+    }
+    const verdict = BrowserUrlPolicy.evaluateSync(parsed.toString(), {
+      isLocalBackend: false,
+      allowPrivateUrls: false,
+    });
+    if (!verdict.allowed) {
+      throw new BrowserProviderConfigError(
+        `FIRECRAWL_API_URL is not permitted: ${verdict.reason ?? 'blocked URL'}`,
+      );
+    }
+    return raw;
+  }
+
   async createSession(taskId: string): Promise<BrowserProviderSessionMetadata> {
     const apiKey = this.settings.firecrawlApiKey?.trim();
     if (!apiKey) {
@@ -205,10 +229,7 @@ export class FirecrawlCloudProvider implements BrowserProviderAdapter {
         'FIRECRAWL_API_KEY is required when BROWSER_PROVIDER=firecrawl.',
       );
     }
-    const baseUrl = (this.settings.firecrawlApiUrl || 'https://api.firecrawl.dev').replace(
-      /\/$/,
-      '',
-    );
+    const baseUrl = this.resolveFirecrawlBaseUrl();
     const res = await fetch(`${baseUrl}/v2/browser`, {
       method: 'POST',
       headers: {
@@ -240,10 +261,12 @@ export class FirecrawlCloudProvider implements BrowserProviderAdapter {
   async closeSession(providerSessionId: string): Promise<boolean> {
     const apiKey = this.settings.firecrawlApiKey?.trim();
     if (!apiKey || !providerSessionId) return false;
-    const baseUrl = (this.settings.firecrawlApiUrl || 'https://api.firecrawl.dev').replace(
-      /\/$/,
-      '',
-    );
+    let baseUrl: string;
+    try {
+      baseUrl = this.resolveFirecrawlBaseUrl();
+    } catch {
+      return false;
+    }
     try {
       const res = await fetch(`${baseUrl}/v2/browser/${encodeURIComponent(providerSessionId)}`, {
         method: 'DELETE',

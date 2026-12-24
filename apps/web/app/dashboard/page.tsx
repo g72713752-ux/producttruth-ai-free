@@ -70,7 +70,7 @@ export default function DashboardPage() {
           <div>
             <h1 className="text-2xl font-bold">Intelligence Dashboard</h1>
             <p className="text-sm text-slate-500">
-              Analyzed products, live pipeline jobs, saved items, and Data Lab quotas
+              Analyzed products, live pipeline jobs, saved items, and daily collection quotas
             </p>
           </div>
           <Link href="/analyze">

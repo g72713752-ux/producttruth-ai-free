@@ -144,17 +144,26 @@ export class BrowserManager {
     const sessionName = params.sessionName ?? 'default';
     const sessionKey = this.buildSessionKey(params.ownerId, sessionName);
 
-    const existing = this.sessions.get(sessionKey);
+    let existing = this.sessions.get(sessionKey);
     if (existing) {
       if (existing.info.ownerId !== params.ownerId) {
         throw new Error('Session ownership mismatch: cross-user browser access is forbidden.');
       }
-      if (!existing.page.isClosed() && existing.browser.isConnected()) {
+      const requestedPolicy = this.buildUrlPolicy(params.urlPolicyOverrides);
+      const policyChanged = JSON.stringify(requestedPolicy) !== JSON.stringify(existing.urlPolicy);
+      if (policyChanged || existing.page.isClosed() || !existing.browser.isConnected()) {
+        await this.closeSession(
+          params.ownerId,
+          sessionName,
+          policyChanged
+            ? 'Browser URL policy changed; session recreated'
+            : 'Disconnected browser session replaced',
+        );
+        existing = undefined;
+      } else {
         existing.info.lastActiveAt = new Date().toISOString();
         return existing;
       }
-      // Broken / disconnected session: clean up and rebuild
-      await this.closeSession(params.ownerId, sessionName, 'Disconnected browser session replaced');
     }
 
     await this.waitForCapacity();
@@ -315,29 +324,93 @@ export class BrowserManager {
     urlPolicy: UrlPolicyContext,
   ): Promise<void> {
     await context.route('**/*', async (route) => {
-      const request = route.request();
-      const url = request.url();
-      const resourceType = request.resourceType();
+      try {
+        const request = route.request();
+        const url = request.url();
+        const resourceType = request.resourceType();
 
-      // Always guard documents, XHR/fetch, and websocket handshakes; allow standard static image/css subresources only if they pass IMDS floor
-      const verdict =
-        resourceType === 'document' ||
-        resourceType === 'xhr' ||
-        resourceType === 'fetch' ||
-        resourceType === 'websocket'
-          ? await BrowserUrlPolicy.evaluateWithDns(url, urlPolicy)
-          : BrowserUrlPolicy.evaluateSync(url, {
-              ...urlPolicy,
-              // Subresource images/fonts from CDN domains (e.g. ssl-images-amazon, flixcart) are permitted unless blocked/IMDS
-              websiteAllowlist: undefined,
-            });
+        // Subresource images/fonts from CDN domains may bypass the website allowlist, but
+        // never the DNS/private-address/metadata checks.
+        const effectivePolicy =
+          resourceType === 'document' ||
+          resourceType === 'xhr' ||
+          resourceType === 'fetch' ||
+          resourceType === 'websocket'
+            ? urlPolicy
+            : { ...urlPolicy, websiteAllowlist: undefined };
+        // Fresh DNS resolution + address check at the actual request interception point.
+        const verdict = await BrowserUrlPolicy.evaluateWithDns(url, effectivePolicy);
 
-      if (!verdict.allowed) {
-        await route.abort('blockedbyclient');
-        return;
+        if (!verdict.allowed) {
+          await route.abort('blockedbyclient');
+          return;
+        }
+        await route.continue();
+      } catch {
+        try {
+          await route.abort('failed');
+        } catch {
+          // Page or request already closed
+        }
       }
-      await route.continue();
     });
+
+    // Defense-in-depth against DNS rebinding: verify the IP Chromium actually connected to.
+    context.on('response', (response) => {
+      void (async () => {
+        try {
+          const url = response.url();
+          if (!/^https?:\/\//i.test(url)) return;
+          const addr = await response.serverAddr();
+          if (!addr?.ipAddress) return;
+          const resourceType = response.request().resourceType();
+          const effectivePolicy =
+            resourceType === 'document' ||
+            resourceType === 'xhr' ||
+            resourceType === 'fetch' ||
+            resourceType === 'websocket'
+              ? urlPolicy
+              : { ...urlPolicy, websiteAllowlist: undefined };
+          const verdict = BrowserUrlPolicy.evaluateResolvedAddress(
+            addr.ipAddress,
+            url,
+            effectivePolicy,
+          );
+          if (!verdict.allowed) {
+            await response
+              .request()
+              .frame()
+              ?.page()
+              ?.close()
+              .catch(() => undefined);
+          }
+        } catch {
+          // Response or page already closed
+        }
+      })();
+    });
+
+    // Playwright context.route does not intercept WebSocket handshakes.
+    try {
+      await context.routeWebSocket(/.*/, async (ws) => {
+        try {
+          const verdict = await BrowserUrlPolicy.evaluateWithDns(ws.url(), urlPolicy);
+          if (!verdict.allowed) {
+            await ws.close();
+            return;
+          }
+          ws.connectToServer();
+        } catch {
+          try {
+            await ws.close();
+          } catch {
+            // Socket already closed
+          }
+        }
+      });
+    } catch {
+      // Older Playwright builds without WebSocket routing keep the HTTP route guard only.
+    }
   }
 
   async withSessionLock<T>(sessionKey: string, fn: () => Promise<T>): Promise<T> {
@@ -362,7 +435,7 @@ export class BrowserManager {
     const session = this.sessions.get(sessionKey);
     if (!session) return null;
     if (session.info.ownerId !== ownerId) {
-      throw new Error('Forbidden: browser session belongs to another user.');
+      return null;
     }
     return session;
   }

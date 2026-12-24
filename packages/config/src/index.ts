@@ -90,6 +90,7 @@ export const EnvSchema = z.object({
   BROWSER_MODEL_API_KEY: z.string().default(''),
   BROWSER_MODEL_BASE_URL: z.string().default(''),
   BROWSER_CDP_URL: z.string().default(''),
+  BROWSER_PROXY_URL: z.string().default(''),
   BROWSER_EXECUTABLE_PATH: z.string().default(''),
   BROWSER_USER_DATA_DIR: z.string().default(''),
   BROWSER_ALLOW_PERSISTENT_PROFILE: envBoolean(false),
@@ -120,7 +121,7 @@ export const EnvSchema = z.object({
   BROWSERBASE_API_KEY: z.string().optional().default(''),
   BROWSERBASE_PROJECT_ID: z.string().optional().default(''),
   CHROME_EXECUTABLE_PATH: z.string().optional().default(''),
-  RUN_LIVE_STAGEHAND_TESTS: z.coerce.boolean().default(false),
+  RUN_LIVE_STAGEHAND_TESTS: envBoolean(false),
   STAGEHAND_TEST_AMAZON_URL: z.string().optional().default(''),
   STAGEHAND_TEST_FLIPKART_URL: z.string().optional().default(''),
   STAGEHAND_LIVE_TEST_REVIEW_LIMIT: z.coerce.number().int().positive().default(5),
@@ -207,7 +208,7 @@ export function hasLiveStagehandConfig(config: AppConfig): boolean {
     return false;
   }
   if (config.STAGEHAND_BROWSER_PROVIDER === 'browserbase') {
-    return Boolean(config.BROWSERBASE_API_KEY);
+    return Boolean(config.BROWSERBASE_API_KEY && config.BROWSERBASE_PROJECT_ID);
   }
   return true;
 }

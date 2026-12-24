@@ -1,14 +1,18 @@
 import { expect, test } from '@playwright/test';
 
-test.describe('ProductTruth AI E2E Customer & Protection Flows', () => {
-  test('renders landing page, protects private routes, and runs end-to-end sample analysis', async ({
+test.describe('EMPIRIC Customer & Protection Flows', () => {
+  test('renders Trust Agent homepage, landing overview, protects private routes, and runs end-to-end sample analysis', async ({
     page,
   }) => {
     const uniqueEmail = `e2e-${Date.now()}@example.com`;
 
-    // 1. Landing page
+    // 1. Trust Agent homepage + About overview
     await page.goto('/');
-    await expect(page.getByText('ProductTruth AI').first()).toBeVisible();
+    await expect(page.getByText('EMPIRIC').first()).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: 'What would you like to research?' }),
+    ).toBeVisible();
+    await page.goto('/overview');
     await expect(page.getByText('22 sample reviews')).toBeVisible();
 
     // 2. Protected route gates unauthenticated users
@@ -35,7 +39,7 @@ test.describe('ProductTruth AI E2E Customer & Protection Flows', () => {
     await expect(page.getByText('COMPLETED').first()).toBeVisible({ timeout: 15_000 });
 
     // 5. Inspect Product Report
-    await page.click('text=View ProductTruth Report');
+    await page.click('text=View EMPIRIC Report');
     await page.waitForURL('**/products/**');
     await expect(page.getByText('Deterministic Truth Score')).toBeVisible();
     await expect(page.getByText('Evidence Confidence')).toBeVisible();
@@ -48,11 +52,11 @@ test.describe('ProductTruth AI E2E Customer & Protection Flows', () => {
     await expect(page.getByRole('heading', { name: 'Review Evidence Explorer' })).toBeVisible();
     await expect(page.getByText(/Marketplace Field:/).first()).toBeVisible();
 
-    // 7. Data Lab sample mode & quota display
+    // 7. User-facing Data Lab has been removed
+    await page.goto('/dashboard');
+    await expect(page.getByRole('link', { name: /Data Lab/i })).toHaveCount(0);
     await page.goto('/data-lab');
-    await expect(page.getByRole('heading', { name: 'ProductTruth Data Lab' })).toBeVisible();
-    await expect(page.getByText('Mode 1: Sample Data')).toBeVisible();
-    await expect(page.getByText('Mode 2: Free Live Quota')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'EMPIRIC Data Lab' })).toHaveCount(0);
 
     // 8. Admin route protection for regular user
     await page.goto('/admin/overview');
@@ -78,7 +82,7 @@ test.describe('ProductTruth AI E2E Customer & Protection Flows', () => {
 
 test('mobile samples, invalid input and URL handoff through signup', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/');
+  await page.goto('/overview');
   await page.getByRole('button', { name: 'Toggle navigation' }).click();
   await expect(page.getByRole('link', { name: 'Log in' })).toBeVisible();
   await page.getByRole('button', { name: 'Toggle navigation' }).click();

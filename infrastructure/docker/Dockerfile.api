@@ -4,11 +4,14 @@ WORKDIR /app
 
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
 COPY packages ./packages
+COPY apps/worker ./apps/worker
 COPY apps/api ./apps/api
+COPY fixtures ./fixtures
 
 RUN pnpm install --frozen-lockfile
-RUN pnpm --filter "./packages/*" build && pnpm --filter @producttruth/api build
+RUN pnpm --filter "./packages/*" build && pnpm --filter @producttruth/worker build && pnpm --filter @producttruth/api build
 
 ENV NODE_ENV=production
+USER node
 EXPOSE 4000
 CMD ["node", "apps/api/dist/main.js"]

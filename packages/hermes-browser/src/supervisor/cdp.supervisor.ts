@@ -209,6 +209,7 @@ export class CdpSupervisor {
       return { ok: false, error: 'Pending dialog handle missing.' };
     }
 
+    const safetyMs = Math.max(1000, this.policy.dialogSafetyTimeoutS * 1000);
     if (handle.timer) clearTimeout(handle.timer);
     this.pendingDialogs.delete(handle.info.id);
 
@@ -240,6 +241,16 @@ export class CdpSupervisor {
       }
       return { ok: true, dialog: resolved };
     } catch (error) {
+      if (!this.pendingDialogs.has(handle.info.id)) {
+        handle.timer = setTimeout(() => {
+          if (this.pendingDialogs.has(handle.info.id)) {
+            this.pendingDialogs.delete(handle.info.id);
+            void handle.playwrightDialog?.dismiss().catch(() => {});
+            this.recordResolved(handle.info, 'auto_timeout');
+          }
+        }, safetyMs);
+        this.pendingDialogs.set(handle.info.id, handle);
+      }
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
   }
@@ -256,6 +267,28 @@ export class CdpSupervisor {
 
     const method = params.method.trim();
     const args = params.cdpParams ?? {};
+
+    const deniedPrefixes = ['Target.', 'Browser.', 'Storage.', 'SystemInfo.', 'Fetch.'];
+    const deniedMethods = new Set([
+      'Network.loadNetworkResource',
+      'Network.getAllCookies',
+      'Network.getCookies',
+      'Network.setCookie',
+      'Network.setCookies',
+      'Network.deleteCookies',
+      'Runtime.callFunctionOn',
+      'Runtime.runScript',
+      'Page.addScriptToEvaluateOnNewDocument',
+      'Page.setDownloadBehavior',
+      'Page.setBypassCSP',
+      'Security.setIgnoreCertificateErrors',
+    ]);
+    if (deniedPrefixes.some((prefix) => method.startsWith(prefix)) || deniedMethods.has(method)) {
+      return {
+        ok: false,
+        error: `CDP method "${method}" is not permitted by browser security policy.`,
+      };
+    }
 
     // Enforce SSRF & website policy on CDP commands that navigate or run JS with URL literals
     if (method === 'Page.navigate' || method === 'Target.createTarget') {
@@ -289,18 +322,27 @@ export class CdpSupervisor {
     try {
       let targetSession = this.cdpSession;
       if (params.frameId && params.page) {
-        const matchedFrame = params.page
-          .frames()
-          .find((f) => this.extractFrameId(f) === params.frameId);
-        if (matchedFrame) {
+        const cachedChild = this.childSessions.get(params.frameId);
+        if (cachedChild) {
+          targetSession = cachedChild;
+        } else {
+          const matchedFrame = params.page
+            .frames()
+            .find((f) => this.extractFrameId(f) === params.frameId);
+          if (!matchedFrame) {
+            return { ok: false, error: `Requested CDP frame "${params.frameId}" was not found.` };
+          }
           try {
             const child = await params.page
               .context()
               .newCDPSession(matchedFrame as unknown as Page);
             this.childSessions.set(params.frameId, child);
             targetSession = child;
-          } catch {
-            // Fall back to main CDP session if frame shares same renderer
+          } catch (error) {
+            return {
+              ok: false,
+              error: `Unable to attach CDP session to frame "${params.frameId}": ${error instanceof Error ? error.message : String(error)}`,
+            };
           }
         }
       }
@@ -320,7 +362,7 @@ export class CdpSupervisor {
 
   private extractFrameId(frame: Frame): string {
     const anyFrame = frame as unknown as { _guid?: string };
-    return anyFrame._guid ?? frame.name() ?? frame.url();
+    return anyFrame._guid || frame.name() || frame.url();
   }
 
   snapshot(page?: Page): SupervisorSnapshot {

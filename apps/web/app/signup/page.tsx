@@ -38,10 +38,12 @@ export default function SignupPage() {
         <div className="space-y-1 text-center">
           <Link href="/" className="brand">
             <ShieldCheck aria-hidden="true" />
-            ProductTruth AI
+            EMPIRIC
           </Link>
           <h1 className="text-2xl font-bold">Create your account</h1>
-          <p className="text-xs text-slate-500">Start analyzing product evidence reliably</p>
+          <p className="text-xs text-slate-500">
+            Start researching with transparent, sourced evidence
+          </p>
         </div>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1">

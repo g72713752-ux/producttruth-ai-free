@@ -528,32 +528,90 @@ export function createLocalDomainRepositories(store: DataStoreService): DomainRe
         .sort((a, b) => a.created_at.localeCompare(b.created_at));
     },
 
-    async getGroundingContext(productIds, keywords) {
+    async getGroundingContext(productIds) {
       const state = store.readLocalState();
-      const listingIds = new Set(
-        state.productListings.filter((l) => productIds.includes(l.product_id)).map((l) => l.id),
+      const truthScoreByProduct = new Map<string, (typeof state.truthScores)[number]>();
+      for (const score of state.truthScores) {
+        if (!productIds.includes(score.product_id)) continue;
+        const latest = truthScoreByProduct.get(score.product_id);
+        if (!latest || score.calculated_at > latest.calculated_at) {
+          truthScoreByProduct.set(score.product_id, score);
+        }
+      }
+      const truthScores = Array.from(truthScoreByProduct.values());
+      const latestJobIds = new Set(truthScores.map((score) => score.analysis_job_id));
+      const aspectStats = state.productAspectSummaries.filter(
+        (aspect) =>
+          latestJobIds.has(aspect.analysis_job_id) && productIds.includes(aspect.product_id),
       );
-      const candidateReviews = state.reviews
-        .filter((r) => listingIds.has(r.product_listing_id))
-        .map((r) => {
-          const text = `${r.title ?? ''} ${r.review_text ?? ''}`.trim();
+      return { aspectStats, truthScores };
+    },
+
+    async searchReviews(productIds, keywords, sourceId) {
+      const safeKeywords = keywords
+        .map((keyword) => keyword.trim().toLowerCase())
+        .filter((keyword) => keyword === '' || /^[\p{L}\p{N}]+$/u.test(keyword));
+      if (productIds.length === 0 || safeKeywords.length === 0) return [];
+      const state = store.readLocalState();
+      const listingById = new Map(
+        state.productListings
+          .filter(
+            (listing) =>
+              productIds.includes(listing.product_id) && listing.marketplace === sourceId,
+          )
+          .map((listing) => [listing.id, listing]),
+      );
+      const productsById = new Map(
+        state.products
+          .filter((product) => productIds.includes(product.id))
+          .map((product) => [product.id, product]),
+      );
+
+      return state.reviews
+        .flatMap((review) => {
+          const listing = listingById.get(review.product_listing_id);
+          const product = listing ? productsById.get(listing.product_id) : undefined;
+          if (!listing || !product) return [];
+          const text = `${review.title ?? ''} ${review.review_text ?? ''}`.trim();
           const lower = text.toLowerCase();
-          const overlap = keywords.filter((kw) => lower.includes(kw)).length;
-          return {
-            reviewId: r.id,
-            rating: r.rating,
-            reviewDate: r.review_date,
-            snippet: text.slice(0, 260),
-            overlap,
-          };
+          const overlap = safeKeywords.includes('')
+            ? 1
+            : safeKeywords.filter((keyword) => lower.includes(keyword)).length;
+          if (overlap === 0) return [];
+          return [
+            {
+              reviewId: review.id,
+              sourceId,
+              productId: product.id,
+              productName: product.name,
+              rating: review.rating,
+              reviewDate: review.review_date,
+              snippet: text.slice(0, 1200),
+              overlap,
+              isSample: review.is_sample,
+              verifiedPurchase: review.verified_purchase,
+              sourceUrl: review.source_url,
+              originalId: review.source_review_id,
+              collectedAt: review.scraped_at,
+            },
+          ];
         })
         .sort((a, b) => b.overlap - a.overlap)
-        .slice(0, 8);
-      const aspectStats = state.productAspectSummaries.filter((a) =>
-        productIds.includes(a.product_id),
+        .slice(0, 64);
+    },
+
+    async countReviewsForSource(productIds, sourceId) {
+      if (productIds.length === 0) return 0;
+      const state = store.readLocalState();
+      const listingIds = new Set(
+        state.productListings
+          .filter(
+            (listing) =>
+              productIds.includes(listing.product_id) && listing.marketplace === sourceId,
+          )
+          .map((listing) => listing.id),
       );
-      const truthScores = state.truthScores.filter((t) => productIds.includes(t.product_id));
-      return { candidateReviews, aspectStats, truthScores };
+      return state.reviews.filter((review) => listingIds.has(review.product_listing_id)).length;
     },
 
     async saveExchangeAndUsage(params) {
@@ -759,7 +817,7 @@ export function createLocalDomainRepositories(store: DataStoreService): DomainRe
 
     async retryJob(adminUserId, jobId) {
       const job = store.readLocalState().analysisJobs.find((j) => j.id === jobId);
-      if (!job) return false;
+      if (!job || job.status !== 'FAILED') return false;
       store.mutateLocalState((s) => {
         const target = s.analysisJobs.find((j) => j.id === jobId);
         if (target) {
@@ -785,7 +843,14 @@ export function createLocalDomainRepositories(store: DataStoreService): DomainRe
 
     async cancelJob(adminUserId, jobId) {
       const job = store.readLocalState().analysisJobs.find((j) => j.id === jobId);
-      if (!job) return false;
+      if (
+        !job ||
+        job.status === 'COMPLETED' ||
+        job.status === 'PARTIAL' ||
+        job.status === 'FAILED' ||
+        job.status === 'CANCELLED'
+      )
+        return false;
       store.mutateLocalState((s) => {
         const target = s.analysisJobs.find((j) => j.id === jobId);
         if (target) {

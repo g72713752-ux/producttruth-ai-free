@@ -1,8 +1,12 @@
 export const MEMORY_OPEN_TAG = '<memory-context>';
 export const MEMORY_CLOSE_TAG = '</memory-context>';
 
+const MEMORY_TAG_ESCAPE_RE = /<\s*\/?\s*memory-context\s*>/gi;
+
 export function buildMemoryContextBlock(recalledParts: string[]): string {
-  const nonEmpty = recalledParts.map((p) => p.trim()).filter(Boolean);
+  const nonEmpty = recalledParts
+    .map((p) => p.replace(MEMORY_TAG_ESCAPE_RE, '[memory-context-tag]').trim())
+    .filter(Boolean);
   if (nonEmpty.length === 0) return '';
   return [
     MEMORY_OPEN_TAG,

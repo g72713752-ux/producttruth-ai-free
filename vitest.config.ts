@@ -4,6 +4,18 @@ export default defineConfig({
   test: {
     projects: [
       {
+        resolve: {
+          alias: [
+            {
+              find: /^@producttruth\/worker\/(.+)$/,
+              replacement: process.cwd() + '/apps/worker/src/$1',
+            },
+            {
+              find: /^@producttruth\/([a-z-]+)$/,
+              replacement: process.cwd() + '/packages/$1/src/index.ts',
+            },
+          ],
+        },
         test: {
           name: 'unit',
           include: [
@@ -16,6 +28,18 @@ export default defineConfig({
         },
       },
       {
+        resolve: {
+          alias: [
+            {
+              find: /^@producttruth\/worker\/(.+)$/,
+              replacement: process.cwd() + '/apps/worker/src/$1',
+            },
+            {
+              find: /^@producttruth\/([a-z-]+)$/,
+              replacement: process.cwd() + '/packages/$1/src/index.ts',
+            },
+          ],
+        },
         test: {
           name: 'integration',
           include: [

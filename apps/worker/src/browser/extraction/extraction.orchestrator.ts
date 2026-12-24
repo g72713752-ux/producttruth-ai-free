@@ -369,21 +369,19 @@ export class ExtractionOrchestrator {
           navigatedToReviews = true;
           this.sessionManager.updateState(sessionId, 'NAVIGATING', diag);
           const pNavStart = Date.now();
-          const navRes = await (diag
-            ? diag.runStage('review_page_navigation', async () => {
-                try {
-                  return await NavigationGuard.safeGoto(session.page, nextPageUrl!, {
-                    timeoutMs: this.config.pageTimeoutMs,
-                    allowedFixtureOrigin: params.allowedFixtureOrigin,
-                  });
-                } catch (err) {
-                  throw classifyNavigationError(err);
-                }
-              })
-            : NavigationGuard.safeGoto(session.page, nextPageUrl, {
+          const navigate = async () => {
+            try {
+              return await NavigationGuard.safeGoto(session.page, nextPageUrl!, {
                 timeoutMs: this.config.pageTimeoutMs,
                 allowedFixtureOrigin: params.allowedFixtureOrigin,
-              }));
+              });
+            } catch (err) {
+              throw classifyNavigationError(err);
+            }
+          };
+          const navRes = await (diag
+            ? diag.runStage('review_page_navigation', navigate)
+            : navigate());
           metrics.record({ navigationMs: Date.now() - pNavStart });
 
           const check = await params.adapter.detectPageType(session.page, navRes.statusCode);
@@ -396,8 +394,18 @@ export class ExtractionOrchestrator {
             evidence: check.evidence ?? (check.reason ? [check.reason] : []),
           });
           if (check.blocked) {
+            const code =
+              check.pageType === 'CAPTCHA'
+                ? 'CAPTCHA_DETECTED'
+                : check.pageType === 'LOGIN_REQUIRED'
+                  ? 'LOGIN_REQUIRED'
+                  : check.pageType === 'CONSENT_REQUIRED'
+                    ? 'CONSENT_REQUIRED'
+                    : check.pageType === 'RATE_LIMITED'
+                      ? 'RATE_LIMITED'
+                      : 'ACCESS_DENIED';
             throw new BrowserExtractionError(
-              check.pageType === 'CAPTCHA' ? 'CAPTCHA_DETECTED' : 'ACCESS_DENIED',
+              code,
               check.reason ?? `Blocked during pagination: ${check.pageType}`,
             );
           }

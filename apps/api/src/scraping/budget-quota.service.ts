@@ -26,67 +26,41 @@ export interface QuotaSnapshot {
 export class BudgetQuotaService {
   constructor(private readonly store: DataStoreService) {}
 
-  getQuotaSnapshot(userId: string): QuotaSnapshot {
+  async getQuotaSnapshot(userId: string): Promise<QuotaSnapshot> {
     const today = new Date().toISOString().slice(0, 10);
-    const state = this.store.readLocalState();
-    const policy = (state.systemSettings['quotas.free_tier'] as QuotaPolicy | undefined) ?? {
+    const inputs = await this.store.repositories.budgetQuota.getQuotaInputs(userId, today);
+    const policy = inputs.policy ?? {
       reviewsPerProduct: this.store.config.DEFAULT_FREE_REVIEWS_PER_PRODUCT,
       productsPerDay: this.store.config.DEFAULT_FREE_PRODUCTS_PER_DAY,
       concurrentJobs: this.store.config.DEFAULT_FREE_CONCURRENT_JOBS,
       dailyReviews: this.store.config.DEFAULT_FREE_DAILY_REVIEWS,
     };
 
-    const usageRow = state.dataLabUsage.find((u) => u.user_id === userId && u.usage_date === today);
-
-    const activeStatuses = new Set([
-      'QUEUED',
-      'VALIDATING',
-      'SCRAPING',
-      'INGESTING',
-      'NORMALIZING',
-      'DEDUPLICATING',
-      'ANALYZING',
-      'SCORING',
-    ]);
-    const activeConcurrentJobs = state.analysisJobs.filter(
-      (j) => j.user_id === userId && activeStatuses.has(j.status) && j.mode !== 'sample',
-    ).length;
-
-    const killSwitch = (state.systemSettings['scraping.kill_switch'] as
-      { enabled: boolean; reason: string | null } | undefined) ?? { enabled: false, reason: null };
-
-    const budgetSetting = (state.systemSettings['scraping.daily_global_budget_usd'] as
-      { limit: number } | undefined) ?? { limit: this.store.config.DAILY_GLOBAL_SCRAPE_BUDGET_USD };
-
-    const globalSpendTodayUsd = state.usageLedger
-      .filter((l) => l.created_at.startsWith(today))
-      .reduce((sum, l) => sum + Number(l.actual_cost_usd ?? l.estimated_cost_usd ?? 0), 0);
-
     return {
       policy,
       usageToday: {
-        productsScrapedToday: usageRow?.products_scraped_today ?? 0,
-        reviewsScrapedToday: usageRow?.reviews_scraped_today ?? 0,
-        activeConcurrentJobs,
+        productsScrapedToday: inputs.usageRow?.products_scraped_today ?? 0,
+        reviewsScrapedToday: inputs.usageRow?.reviews_scraped_today ?? 0,
+        activeConcurrentJobs: inputs.activeConcurrentJobs,
       },
-      globalBudgetUsd: budgetSetting.limit,
-      globalSpendTodayUsd: Math.round(globalSpendTodayUsd * 10000) / 10000,
-      killSwitchEnabled: killSwitch.enabled,
-      killSwitchReason: killSwitch.reason,
+      globalBudgetUsd: inputs.budgetLimit ?? this.store.config.DAILY_GLOBAL_SCRAPE_BUDGET_USD,
+      globalSpendTodayUsd: Math.round(inputs.globalSpendTodayUsd * 10000) / 10000,
+      killSwitchEnabled: inputs.killSwitch?.enabled ?? false,
+      killSwitchReason: inputs.killSwitch?.reason ?? null,
     };
   }
 
-  assertCanStartAnalysis(params: {
+  async assertCanStartAnalysis(params: {
     userId: string;
     mode: AnalysisMode;
     requestedReviewLimit: number;
-  }): void {
+  }): Promise<void> {
     // Sample mode always remains permitted even if kill switch or budget cap is triggered
     if (params.mode === 'sample') {
       return;
     }
 
-    const snapshot = this.getQuotaSnapshot(params.userId);
+    const snapshot = await this.getQuotaSnapshot(params.userId);
 
     if (snapshot.killSwitchEnabled) {
       throw new ForbiddenException({
@@ -139,10 +113,7 @@ export class BudgetQuotaService {
     }
 
     if (params.mode === 'byok') {
-      const state = this.store.readLocalState();
-      const hasByok = state.apiCredentials.some(
-        (c) => c.user_id === params.userId && c.provider === 'apify',
-      );
+      const hasByok = await this.store.repositories.budgetQuota.hasByokCredential(params.userId);
       if (!hasByok) {
         throw new ForbiddenException({
           errorCode: 'BYOK_CREDENTIAL_MISSING',
@@ -152,52 +123,14 @@ export class BudgetQuotaService {
     }
   }
 
-  recordLiveUsage(params: {
+  async recordLiveUsage(params: {
     userId: string;
     analysisJobId: string;
     provider: string;
     reviewsCount: number;
     estimatedCostUsd: number;
     actualCostUsd?: number | null;
-  }): void {
-    const today = new Date().toISOString().slice(0, 10);
-    const now = new Date().toISOString();
-
-    this.store.mutateLocalState((state) => {
-      let usage = state.dataLabUsage.find(
-        (u) => u.user_id === params.userId && u.usage_date === today,
-      );
-      if (!usage) {
-        usage = {
-          id: this.store.newId(),
-          user_id: params.userId,
-          usage_date: today,
-          products_scraped_today: 0,
-          reviews_scraped_today: 0,
-          active_concurrent_jobs: 0,
-          updated_at: now,
-        };
-        state.dataLabUsage.push(usage);
-      }
-
-      usage.products_scraped_today += 1;
-      usage.reviews_scraped_today += params.reviewsCount;
-      usage.updated_at = now;
-
-      state.usageLedger.push({
-        id: this.store.newId(),
-        user_id: params.userId,
-        analysis_job_id: params.analysisJobId,
-        scraping_run_id: null,
-        provider: params.provider,
-        resource_type: 'scraping_reviews',
-        units: params.reviewsCount,
-        estimated_cost_usd: params.estimatedCostUsd,
-        actual_cost_usd: params.actualCostUsd ?? null,
-        currency: 'USD',
-        metadata: {},
-        created_at: now,
-      });
-    });
+  }): Promise<void> {
+    await this.store.repositories.budgetQuota.recordLiveUsage(params);
   }
 }

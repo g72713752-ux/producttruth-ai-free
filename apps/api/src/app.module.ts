@@ -6,8 +6,10 @@ import { AdminGuard, AuthGuard } from './auth/auth.guards';
 import { AuthService } from './auth/auth.service';
 import { DataStoreService } from './common/data-store.service';
 import { AgentRuntimeService } from './agent-runtime/agent-runtime.service';
+import { CsrfProtectionMiddleware } from './common/csrf.middleware';
 import { RateLimitMiddleware } from './common/rate-limit.middleware';
 import { ComparisonController } from './comparison/comparison.controller';
+import { ComparisonWorkflowService } from './comparison/comparison-workflow.service';
 import { DataLabController } from './data-lab/data-lab.controller';
 import { JobsController } from './jobs/jobs.controller';
 import { PipelineRunnerService } from './jobs/pipeline-runner.service';
@@ -16,6 +18,7 @@ import { HealthController } from './monitoring/health.controller';
 import { ProductsController } from './products/products.controller';
 import { BudgetQuotaService } from './scraping/budget-quota.service';
 import { UsersController } from './users/users.controller';
+import { EvidenceService } from './evidence/evidence.service';
 
 @Module({
   controllers: [
@@ -31,7 +34,10 @@ import { UsersController } from './users/users.controller';
     AdminController,
   ],
   providers: [
+    CsrfProtectionMiddleware,
+    ComparisonWorkflowService,
     DataStoreService,
+    EvidenceService,
     AgentRuntimeService,
     AuthService,
     AuthGuard,
@@ -43,6 +49,6 @@ import { UsersController } from './users/users.controller';
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
-    consumer.apply(RateLimitMiddleware).forRoutes('*');
+    consumer.apply(RateLimitMiddleware, CsrfProtectionMiddleware).forRoutes('*');
   }
 }

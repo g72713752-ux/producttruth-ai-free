@@ -215,6 +215,64 @@ describe('ProductTruth AI API Integration Suite', () => {
 
     expect(askRes.body.verifiedCitations.length).toBeGreaterThan(0);
     expect(askRes.body.message.insufficient_evidence).toBe(false);
+    expect(askRes.body.verifiedCitations[0]).toMatchObject({
+      sourceId: 'amazon',
+      isSample: expect.any(Boolean),
+      productName: expect.any(String),
+    });
+    expect(askRes.body.message.model_metadata).toMatchObject({
+      sourceIds: ['amazon', 'flipkart'],
+      sourceSelection: 'automatic',
+    });
+
+    const sourcesRes = await request(http)
+      .get('/api/v1/assistant/sources')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .expect(200);
+    expect(
+      sourcesRes.body.items.find((source: { id: string }) => source.id === 'amazon')
+        .reviewsAvailable,
+    ).toBeGreaterThan(0);
+    expect(
+      sourcesRes.body.items.find((source: { id: string }) => source.id === 'reddit'),
+    ).toMatchObject({
+      status: 'planned',
+      implemented: false,
+    });
+
+    const filteredAsk = await request(http)
+      .post('/api/v1/assistant/ask')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .send({
+        productIds: [amzJob.body.productId],
+        sourceIds: ['flipkart'],
+        question: 'battery life',
+      })
+      .expect(201);
+    expect(filteredAsk.body.verifiedCitations).toHaveLength(0);
+    expect(filteredAsk.body.message.insufficient_evidence).toBe(true);
+
+    const oneCharacterAsk = await request(http)
+      .post('/api/v1/assistant/ask')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .send({ productIds: [amzJob.body.productId], question: '?' })
+      .expect(201);
+    expect(oneCharacterAsk.body.message.insufficient_evidence).toBe(true);
+
+    const casualGreeting = await request(http)
+      .post('/api/v1/assistant/ask')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .send({ question: 'Yo, buddy' })
+      .expect(201);
+    expect(casualGreeting.body.message.insufficient_evidence).toBe(false);
+    expect(casualGreeting.body.message.content).toMatch(/Hello! How can I help/);
+    expect(casualGreeting.body.message.model_metadata.trace ?? []).toEqual([]);
+
+    await request(http)
+      .post('/api/v1/assistant/ask')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .send({ productIds: [amzJob.body.productId], question: '   ' })
+      .expect(400);
   });
 
   it('enforces Data Lab quotas, export authorization, BYOK encryption, and admin kill switch', async () => {

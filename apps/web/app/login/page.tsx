@@ -37,10 +37,10 @@ export default function LoginPage() {
         <div className="space-y-1 text-center">
           <Link href="/" className="brand">
             <ShieldCheck aria-hidden="true" />
-            ProductTruth AI
+            EMPIRIC
           </Link>
-          <h1 className="text-2xl font-bold">Sign in to ProductTruth AI</h1>
-          <p className="text-xs text-slate-500">Access your reports, Data Lab, and assistant</p>
+          <h1 className="text-2xl font-bold">Sign in to EMPIRIC</h1>
+          <p className="text-xs text-slate-500">Access your research, reports, and Trust Agent</p>
         </div>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1">

@@ -19,9 +19,12 @@ build({
             packageName === 'worker'
               ? path.resolve('apps/worker/src')
               : path.resolve('packages', packageName, 'src');
+          const subpathFile = subpath ? path.resolve(sourceRoot, `${subpath}.ts`) : undefined;
           return {
             path: subpath
-              ? path.resolve(sourceRoot, subpath, 'index.ts')
+              ? fs.existsSync(subpathFile)
+                ? subpathFile
+                : path.resolve(sourceRoot, subpath, 'index.ts')
               : path.resolve(sourceRoot, packageName === 'worker' ? 'main.ts' : 'index.ts'),
           };
         });
@@ -39,4 +42,7 @@ build({
       },
     },
   ],
-}).catch(() => process.exit(1));
+}).catch((error) => {
+  console.error('Failed to bundle embedded API:', error);
+  process.exit(1);
+});

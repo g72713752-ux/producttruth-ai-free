@@ -3,9 +3,9 @@ import { AuthProvider } from '@/lib/auth-context';
 import '../styles/globals.css';
 
 export const metadata: Metadata = {
-  title: 'ProductTruth AI — Evidence-Backed Product Intelligence',
+  title: 'EMPIRIC — Evidence-Backed Research & Trust Intelligence',
   description:
-    'Deterministic Product Truth Scores, suspicious-pattern signals, and evidence-grounded review intelligence for online marketplaces.',
+    'Research and product intelligence grounded in connected evidence, transparent citations, and clear uncertainty.',
 };
 
 export default function RootLayout({

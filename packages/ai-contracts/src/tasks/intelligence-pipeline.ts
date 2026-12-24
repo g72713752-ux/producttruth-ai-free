@@ -399,9 +399,10 @@ export class ProductIntelligencePipeline {
         !Number.isNaN(Date.parse(r.reviewDate)),
     );
 
-    const recent = datedQualified.filter(
-      (r) => Date.parse(r.reviewDate as string) >= windowStartMs,
-    );
+    const recent = datedQualified.filter((r) => {
+      const ts = Date.parse(r.reviewDate as string);
+      return ts >= windowStartMs && ts <= refMs;
+    });
     const older = datedQualified.filter((r) => Date.parse(r.reviewDate as string) < windowStartMs);
 
     if (recent.length < 5 || older.length < 5) {

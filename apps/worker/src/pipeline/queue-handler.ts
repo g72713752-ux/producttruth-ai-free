@@ -4,7 +4,11 @@ import type { AppConfig } from '@producttruth/config';
 import type { StructuredLogger } from '@producttruth/logger';
 import { QUEUE_NAMES } from '@producttruth/shared-contracts';
 import type { WorkerBrowserModuleContext } from '../browser/browser.module.js';
-import { executeAnalysisPipeline, type IPipelineExecutionBackend } from './index.js';
+import {
+  executeAnalysisPipeline,
+  isNonRetryablePipelineError,
+} from './analysis-pipeline.executor.js';
+import type { IPipelineExecutionBackend } from './pipeline-backend.interface.js';
 
 export const AnalysisJobPayloadSchema = z.object({
   analysisJobId: z.string().uuid(),
@@ -36,18 +40,31 @@ export function createWorkerQueueHandler(params: {
         throw new UnrecoverableError('Analysis job requires a configured Supabase backend.');
       }
 
-      return executeAnalysisPipeline({
-        analysisJobId: analysisPayload.data.analysisJobId,
-        backend: params.supabaseBackend,
-        config: params.config,
-        logger: params.logger,
-        getBrowserModule: async () => {
-          if (!params.browserModule) {
-            throw new UnrecoverableError('Analysis job requires an initialized browser module.');
-          }
-          return params.browserModule;
-        },
-      });
+      const maxAttempts =
+        typeof job.opts?.attempts === 'number' && job.opts.attempts > 0 ? job.opts.attempts : 3;
+      const attempt = job.attemptsMade + 1;
+
+      try {
+        return await executeAnalysisPipeline({
+          analysisJobId: analysisPayload.data.analysisJobId,
+          backend: params.supabaseBackend,
+          config: params.config,
+          logger: params.logger,
+          attempt,
+          maxAttempts,
+          getBrowserModule: async () => {
+            if (!params.browserModule) {
+              throw new UnrecoverableError('Analysis job requires an initialized browser module.');
+            }
+            return params.browserModule;
+          },
+        });
+      } catch (error) {
+        if (isNonRetryablePipelineError(error)) {
+          throw new UnrecoverableError(error instanceof Error ? error.message : String(error));
+        }
+        throw error;
+      }
     }
 
     const directPayload = DirectScrapePayloadSchema.safeParse(job.data);

@@ -104,6 +104,42 @@ function extractUntrustedPayload(userPayload: string): unknown {
   }
 }
 
+function extractLeadingJsonObject(content: string): Record<string, unknown> {
+  const start = content.indexOf('{');
+  if (start < 0) return {};
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < content.length; index++) {
+    const char = content[index]!;
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+    if (char === '{') depth++;
+    else if (char === '}') {
+      depth--;
+      if (depth === 0) {
+        try {
+          const parsed = JSON.parse(content.slice(start, index + 1)) as unknown;
+          return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+            ? (parsed as Record<string, unknown>)
+            : {};
+        } catch {
+          return {};
+        }
+      }
+    }
+  }
+  return {};
+}
+
 function classifySentimentFromText(item: InputReviewItem): {
   sentimentLabel: SentimentLabel;
   positiveProb: number;
@@ -263,8 +299,18 @@ export class MockAIProvider implements AIProvider {
       const evidenceReviews = Array.isArray(payload.evidenceReviews)
         ? (payload.evidenceReviews as Array<{ reviewId: string; snippet: string; rating?: number }>)
         : [];
+      const requestMeta = extractLeadingJsonObject(request.userPayload);
+      const conversational =
+        (requestMeta.conversationMode ?? payload.conversationMode) === 'conversational';
 
-      if (evidenceReviews.length === 0) {
+      if (conversational) {
+        rawOutput = {
+          answer: 'Hello! How can I help you with EMPIRIC today?',
+          insufficientEvidence: false,
+          citedReviewIds: [],
+          keyTakeaways: [],
+        };
+      } else if (evidenceReviews.length === 0) {
         rawOutput = {
           answer:
             'There is insufficient stored review evidence for this product to answer your question reliably.',
@@ -316,8 +362,15 @@ export class MockAIProvider implements AIProvider {
   async generateAgentTurn(request: AgentTurnRequest): Promise<AgentTurnResponse> {
     const start = Date.now();
     const userMessage = request.messages.filter((message) => message.role === 'user').at(-1);
-    const payload = extractUntrustedPayload(userMessage?.content ?? '') as Record<string, unknown>;
-    const question = typeof payload.question === 'string' ? payload.question : '';
+    const userContent = userMessage?.content ?? '';
+    const payload = extractUntrustedPayload(userContent) as Record<string, unknown>;
+    const requestMeta = extractLeadingJsonObject(userContent);
+    const question =
+      typeof requestMeta.question === 'string'
+        ? requestMeta.question
+        : typeof payload.question === 'string'
+          ? payload.question
+          : '';
     const toolNames = new Set(request.tools.map((tool) => tool.function.name));
     const usedTools = new Set(
       request.messages
@@ -369,20 +422,25 @@ export class MockAIProvider implements AIProvider {
     const evidenceReviews = Array.isArray(payload.evidenceReviews)
       ? (payload.evidenceReviews as Array<{ reviewId: string; snippet: string }>)
       : [];
+    const conversational =
+      (requestMeta.conversationMode ?? payload.conversationMode) === 'conversational';
     const content = toolCalls.length
       ? null
       : JSON.stringify({
-          answer:
-            evidenceReviews.length > 0
+          answer: conversational
+            ? 'Hello! How can I help you with EMPIRIC today?'
+            : evidenceReviews.length > 0
               ? `Based on ${evidenceReviews.length} retrieved stored reviews, customers report: ${evidenceReviews
                   .slice(0, 3)
                   .map((review) => review.snippet)
                   .join(' | ')}`
               : 'There is insufficient stored review evidence to answer this question reliably.',
-          insufficientEvidence: evidenceReviews.length === 0,
+          insufficientEvidence: conversational ? false : evidenceReviews.length === 0,
           citedReviewIds: [],
           keyTakeaways: evidenceReviews.slice(0, 3).map((review) => review.snippet),
         });
+
+    if (content) request.onContentDelta?.(content);
 
     return {
       providerId: this.providerId,

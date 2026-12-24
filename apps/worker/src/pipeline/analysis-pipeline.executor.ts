@@ -97,7 +97,15 @@ function buildConfiguredFallbackProvider(config: AppConfig): AIProvider | null {
 export function resolvePipelineAIProvider(
   config: AppConfig,
   metrics?: ObservabilityMetricsRegistry,
+  options?: { sampleMode?: boolean },
 ): AIProvider {
+  // Sample mode is explicitly labeled synthetic fixture data. Analyze it locally and
+  // deterministically so sample reports stay fast and offline regardless of live AI latency.
+  // Live collection jobs continue to require the configured live AI provider below.
+  if (options?.sampleMode) {
+    return new MockAIProvider();
+  }
+
   if (config.AI_PROVIDER === 'mock') {
     if (config.APP_ENV === 'production' || config.NODE_ENV === 'production') {
       throw new Error(
@@ -155,6 +163,13 @@ export function isNonRetryablePipelineError(error: unknown): boolean {
   );
 }
 
+export function resolveFinalJobStatus(
+  rawItemCount: number,
+  acceptedReviewCount: number,
+): JobStatus {
+  return rawItemCount === 0 || acceptedReviewCount === 0 ? 'PARTIAL' : 'COMPLETED';
+}
+
 export interface ExecuteAnalysisPipelineParams {
   analysisJobId: string;
   backend: IPipelineExecutionBackend;
@@ -165,6 +180,8 @@ export interface ExecuteAnalysisPipelineParams {
   attempt?: number;
   maxAttempts?: number;
   metrics?: ObservabilityMetricsRegistry;
+  /** Optional test-only scraping provider override. */
+  scrapingProviderOverride?: ScrapingProvider;
   /**
    * Optional test-only fault injection hook executed between pipeline phases
    * to test crash recovery and retry exhaustion deterministically.
@@ -285,7 +302,8 @@ export async function executeAnalysisPipeline(
       return new FixtureScrapingProvider(resolveFixturesDir());
     };
 
-    const scrapingProvider = await resolveScrapingProvider(job.mode as AnalysisMode);
+    const scrapingProvider =
+      params.scrapingProviderOverride ?? (await resolveScrapingProvider(job.mode as AnalysisMode));
     const adminBrowserVis = backend.getAdminBrowserVisibility
       ? await backend.getAdminBrowserVisibility(job.user_id, jobId)
       : { isAdmin: false, showVisibleWindow: false };
@@ -471,7 +489,7 @@ export async function executeAnalysisPipeline(
     const isSample = scrapingProvider.name === 'fixture' || job.mode === 'sample';
     const rawFileRow: RawDatasetFileRow = {
       id: rawFileId,
-      scraping_run_id: null,
+      scraping_run_id: scrapingRunRow.id,
       product_listing_id: listing.id,
       storage_bucket: 'raw-datasets',
       storage_path: rawStoragePath,
@@ -566,16 +584,15 @@ export async function executeAnalysisPipeline(
 
     const deduped = await backend.upsertReviewsIdempotently(listing.id, candidateReviewRows);
     const qualityRowsToPersist: ReviewQualityCheckRow[] = [];
+    const qualityReviewIds = new Set<string>();
 
     for (const item of acceptedNormalized) {
       const originalId = item.id;
       const persistedId = deduped.idMap.get(originalId) ?? originalId;
       item.id = persistedId;
-      const quality =
-        assessments.get(persistedId) ??
-        assessments.get(originalId) ??
-        Array.from(assessments.values())[0];
-      if (quality) {
+      const quality = assessments.get(originalId) ?? assessments.get(persistedId);
+      if (quality && !qualityReviewIds.has(persistedId)) {
+        qualityReviewIds.add(persistedId);
         qualityRowsToPersist.push({
           id: backend.newId(),
           review_id: persistedId,
@@ -594,7 +611,9 @@ export async function executeAnalysisPipeline(
     }
     await transitionJob('ANALYZING', 82);
 
-    const aiProvider = resolvePipelineAIProvider(config, metrics);
+    const aiProvider = resolvePipelineAIProvider(config, metrics, {
+      sampleMode: job.mode === 'sample',
+    });
     const intelligence = new ProductIntelligencePipeline(aiProvider);
 
     const qualityByReviewId = new Map(qualityRowsToPersist.map((q) => [q.review_id, q]));
@@ -840,8 +859,8 @@ export async function executeAnalysisPipeline(
       });
     }
 
-    const finalJobStatus: JobStatus =
-      rejectedCount > 0 && rawItems.length === 0 ? 'PARTIAL' : 'COMPLETED';
+    // PARTIAL when the scrape was empty or nothing was accepted after normalization.
+    const finalJobStatus = resolveFinalJobStatus(rawItems.length, acceptedNormalized.length);
     await transitionJob(finalJobStatus, 100);
 
     return {

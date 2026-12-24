@@ -236,4 +236,12 @@ export class BrowserSessionManager {
   listActiveMetadata(): BrowserSessionMetadata[] {
     return Array.from(this.activeSessions.values()).map((s) => ({ ...s.metadata }));
   }
+
+  async closeAllSessions(reason = 'Worker shutdown'): Promise<number> {
+    const ids = Array.from(this.activeSessions.keys());
+    for (const id of ids) {
+      await this.closeSession(id, reason);
+    }
+    return ids.length;
+  }
 }

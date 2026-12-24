@@ -148,5 +148,8 @@ describe('Standalone Worker Payload Contract & Pipeline Execution', () => {
     });
     const resolved = resolvePipelineAIProvider(withFallback);
     expect(resolved.providerId).toBe('tokenrouter->openai-fallback');
+
+    const sample = resolvePipelineAIProvider(withFallback, undefined, { sampleMode: true });
+    expect(sample.providerId).toBe('mock');
   });
 });

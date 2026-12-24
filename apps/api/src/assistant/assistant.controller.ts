@@ -1,8 +1,21 @@
 import {
+  active,
+  catalog,
+  documentSchema,
+  executeResearch,
+  safeNote,
+  type Progress,
+} from '../agent-runtime/research-workflow';
+import { journal } from '../agent-runtime/journal';
+import { sample } from '../evidence/research';
+import {
   Body,
+  BadRequestException,
   Controller,
   ForbiddenException,
   Get,
+  HttpException,
+  Logger,
   NotFoundException,
   Param,
   Post,
@@ -13,31 +26,28 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { z } from 'zod';
-import {
-  AssistantAnswerSchema,
-  buildAssistantSystemPrompt,
-  PROMPT_VERSIONS,
-  wrapUntrustedReviewPayload,
-} from '@producttruth/ai-contracts';
-import type { Json } from '@producttruth/database-types';
 import { MemoryToolInputSchema } from '@producttruth/hermes-memory';
+import { SUPPORTED_MARKETPLACES } from '@producttruth/shared-contracts';
 import { AgentRuntimeService } from '../agent-runtime/agent-runtime.service';
 import { AuthGuard, CurrentUser } from '../auth/auth.guards';
 import { DataStoreService } from '../common/data-store.service';
 import type { AuthUserContext } from '../common/data-store.types';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
-import type { AgentStreamEvent } from '../agent-runtime/agent.types';
+
 import { PipelineRunnerService } from '../jobs/pipeline-runner.service';
+import { EvidenceService } from '../evidence/evidence.service';
 
 export const CreateConversationSchema = z.object({
   title: z.string().trim().min(1).max(160).optional(),
-  productIds: z.array(z.string().uuid()).min(1).max(4),
+  productIds: z.array(z.string().uuid()).max(4).default([]),
 });
 
 export const AskAssistantSchema = z.object({
   conversationId: z.string().uuid().optional(),
-  productIds: z.array(z.string().uuid()).min(1).max(4).optional(),
-  question: z.string().trim().min(3).max(1000),
+  productIds: z.array(z.string().uuid()).max(4).optional(),
+  sourceIds: z.array(z.enum(SUPPORTED_MARKETPLACES)).max(2).optional(),
+  file: documentSchema.optional(),
+  question: z.string().trim().min(1).max(1000),
   idempotencyKey: z.string().trim().min(1).max(200).optional(),
 });
 
@@ -51,10 +61,13 @@ export const SearchAssistantSessionsSchema = z.object({
 @UseGuards(AuthGuard)
 @Controller('assistant')
 export class AssistantController {
+  private readonly logger = new Logger(AssistantController.name);
+
   constructor(
     private readonly store: DataStoreService,
     private readonly pipelineRunner: PipelineRunnerService,
     private readonly agentRuntime: AgentRuntimeService,
+    private readonly evidence: EvidenceService,
   ) {}
 
   @Get('memory')
@@ -105,45 +118,164 @@ export class AssistantController {
     return { items: matches, total: matches.length };
   }
 
+  @Get('sources')
+  @ApiOperation({ summary: 'List implemented evidence sources and current data coverage' })
+  async listSources(@CurrentUser() user: AuthUserContext) {
+    const items = await this.evidence.listSources(user.userId);
+    return { items, total: items.length };
+  }
+
+  @Get('workspace')
+  async workspace(@CurrentUser() u: AuthUserContext) {
+    const uid = u.userId;
+    const products = await catalog(this.store, uid);
+    const ids = products.map((i) => i.id);
+    const sources = await Promise.all(
+      SUPPORTED_MARKETPLACES.map(async (id) => ({
+        id,
+        stored: await this.store.repositories.assistant.countReviewsForSource(ids, id),
+        sample: sample(id).length,
+      })),
+    );
+    return {
+      sources,
+      products: products.map(({ id, name }) => ({ id, name })),
+      memory:
+        this.store.config.MEMORY_ENABLED &&
+        (await journal.read(uid, 'settings', 'memory')).disabled !== true,
+    };
+  }
+  @Post('preferences')
+  async preferences(@CurrentUser() u: AuthUserContext, @Body() raw: unknown) {
+    const schema = z.discriminatedUnion('action', [
+      z.object({ action: z.literal('toggle'), enabled: z.boolean() }),
+      z.object({ action: z.literal('add'), content: safeNote }),
+      z.object({
+        action: z.literal('patch'),
+        old_text: z.string().min(1).max(500),
+        content: safeNote,
+      }),
+      z.object({ action: z.literal('remove'), old_text: z.string().min(1).max(500) }),
+    ]);
+    const parsed = schema.safeParse(raw);
+    if (!parsed.success) throw new BadRequestException('Enter a short, non-sensitive preference.');
+    const b = parsed.data;
+    if (b.action === 'toggle') {
+      await journal.write(u.userId, 'settings', 'memory', { disabled: !b.enabled });
+      return { success: true };
+    }
+    const entries = (await this.agentRuntime.getMemoryOverview(u.userId)).user.entries;
+    if ('old_text' in b && !entries.includes(b.old_text)) throw new BadRequestException();
+    if ('content' in b && entries.includes(b.content)) return { success: true };
+    const res = await this.agentRuntime.mutateMemory({
+      userId: u.userId,
+      args: { ...b, target: 'user' },
+      writeApprovalOverride: false,
+    });
+    if (!res.success) throw new BadRequestException('This preference could not be updated.');
+    return { success: true };
+  }
+  @Get('runs/:id')
+  async status(@CurrentUser() u: AuthUserContext, @Param('id') id: string) {
+    const item = await journal.read(u.userId, 'run', id);
+    return { ...item, running: active.get(id)?.user === u.userId };
+  }
+  @Post('runs/:id/stop')
+  stop(@CurrentUser() u: AuthUserContext, @Param('id') id: string) {
+    const task = active.get(id);
+    if (!task || task.user !== u.userId) throw new NotFoundException();
+    task.abort.abort();
+    this.agentRuntime.cancelRun(u.userId, id);
+    return { cancelled: true };
+  }
+  @Post('manage/:id')
+  async manage(@CurrentUser() u: AuthUserContext, @Param('id') id: string, @Body() input: unknown) {
+    const repo = this.store.repositories.assistant;
+    const conv = await repo.getConversationById(id);
+    if (!conv || conv.user_id !== u.userId) throw new NotFoundException();
+    const parse = z
+      .object({
+        title: z.string().trim().min(1).max(120).optional(),
+        pinned: z.boolean().optional(),
+        archived: z.boolean().optional(),
+        remove: z.literal(true).optional(),
+        feedback: z.object({ message: z.string().uuid(), vote: z.enum(['up', 'down']) }).optional(),
+      })
+      .safeParse(input);
+    if (!parse.success) throw new BadRequestException();
+    const { title, remove, feedback, ...flags } = parse.data;
+    if (feedback) {
+      if (
+        !(await repo.listMessages(id)).some(
+          (m) => m.id === feedback.message && m.role === 'assistant',
+        )
+      )
+        throw new NotFoundException();
+      await journal.write(u.userId, 'feedback', feedback.message, { vote: feedback.vote });
+      return { success: true };
+    }
+    if (remove || title) {
+      if ([...active.values()].some((a) => a.chat === id))
+        throw new BadRequestException('Stop the running task first.');
+      if (this.store.supabaseAdmin) {
+        const table = this.store.supabaseAdmin.from('assistant_conversations');
+        const { error } = await (remove ? table.delete() : table.update({ title: title! }))
+          .eq('user_id', u.userId)
+          .eq('id', id);
+        if (error) throw new BadRequestException();
+      } else
+        this.store.mutateLocalState((s) => {
+          if (remove) {
+            s.assistantConversations = s.assistantConversations.filter((c) => c.id !== id);
+            s.assistantMessages = s.assistantMessages.filter((m) => m.conversation_id !== id);
+          } else {
+            const c = s.assistantConversations.find((v) => v.id === id);
+            if (c && title) c.title = title;
+          }
+        });
+    }
+    await journal.write(
+      u.userId,
+      'chat',
+      id,
+      remove ? {} : { ...(await journal.read(u.userId, 'chat', id)), ...flags },
+    );
+    return { success: true };
+  }
   @Post('conversations')
   @ApiOperation({ summary: 'Start a new evidence-grounded shopping assistant conversation' })
-  createConversation(
+  async createConversation(
     @CurrentUser() user: AuthUserContext,
     @Body(new ZodValidationPipe(CreateConversationSchema))
     body: z.infer<typeof CreateConversationSchema>,
   ) {
-    const now = new Date().toISOString();
-    const conv = this.store.mutateLocalState((state) => {
-      const created = {
-        id: this.store.newId(),
-        user_id: user.userId,
-        product_ids: body.productIds,
-        title: body.title ?? 'ProductTruth Assistant Session',
-        created_at: now,
-        updated_at: now,
-      };
-      state.assistantConversations.push(created);
-      return created;
+    if (body.productIds.length) {
+      const allowed = await catalog(this.store, user.userId);
+      if (body.productIds.some((id) => !allowed.some((i) => i.id === id)))
+        throw new ForbiddenException();
+    }
+    return this.store.repositories.assistant.createConversation({
+      userId: user.userId,
+      productIds: body.productIds,
+      title: body.title ?? 'EMPIRIC Research Session',
     });
-
-    return conv;
   }
 
   @Get('conversations')
   @ApiOperation({ summary: 'List assistant conversations for the authenticated user' })
-  listConversations(@CurrentUser() user: AuthUserContext) {
-    const items = this.store
-      .readLocalState()
-      .assistantConversations.filter((c) => c.user_id === user.userId)
-      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-    return { items, total: items.length };
+  async listConversations(@CurrentUser() user: AuthUserContext) {
+    const items = await this.store.repositories.assistant.listConversationsForUser(user.userId);
+    return {
+      items: await Promise.all(
+        items.map(async (i) => ({ ...i, ...(await journal.read(user.userId, 'chat', i.id)) })),
+      ),
+      total: items.length,
+    };
   }
-
   @Get('conversations/:id')
   @ApiOperation({ summary: 'Get conversation details and persisted messages' })
-  getConversation(@CurrentUser() user: AuthUserContext, @Param('id') id: string) {
-    const state = this.store.readLocalState();
-    const conv = state.assistantConversations.find((c) => c.id === id);
+  async getConversation(@CurrentUser() user: AuthUserContext, @Param('id') id: string) {
+    const conv = await this.store.repositories.assistant.getConversationById(id);
     if (!conv) {
       throw new NotFoundException({
         errorCode: 'CONVERSATION_NOT_FOUND',
@@ -153,9 +285,7 @@ export class AssistantController {
     if (conv.user_id !== user.userId) {
       throw new ForbiddenException({ errorCode: 'FORBIDDEN', message: 'Access denied.' });
     }
-    const messages = state.assistantMessages
-      .filter((m) => m.conversation_id === id)
-      .sort((a, b) => a.created_at.localeCompare(b.created_at));
+    const messages = await this.store.repositories.assistant.listMessages(id);
     return { conversation: conv, messages };
   }
 
@@ -164,179 +294,17 @@ export class AssistantController {
   async ask(
     @CurrentUser() user: AuthUserContext,
     @Body(new ZodValidationPipe(AskAssistantSchema)) body: z.infer<typeof AskAssistantSchema>,
-    onEvent?: (event: AgentStreamEvent) => void,
+    onEvent?: (event: Progress) => void,
   ) {
-    const state = this.store.readLocalState();
-    let conv = body.conversationId
-      ? state.assistantConversations.find((c) => c.id === body.conversationId)
-      : undefined;
-
-    if (body.conversationId && !conv) {
-      throw new NotFoundException({
-        errorCode: 'CONVERSATION_NOT_FOUND',
-        message: 'Conversation not found.',
-      });
-    }
-    if (conv && conv.user_id !== user.userId) {
-      throw new ForbiddenException({ errorCode: 'FORBIDDEN', message: 'Access denied.' });
-    }
-
-    const productIds = conv?.product_ids ?? body.productIds ?? [];
-    if (!conv) {
-      const now = new Date().toISOString();
-      conv = this.store.mutateLocalState((s) => {
-        const created = {
-          id: this.store.newId(),
-          user_id: user.userId,
-          product_ids: productIds,
-          title: body.question.slice(0, 80),
-          created_at: now,
-          updated_at: now,
-        };
-        s.assistantConversations.push(created);
-        return created;
-      });
-    }
-
-    const keywords = body.question
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-      .split(/\s+/)
-      .filter((w) => w.length >= 3);
-
-    const listingIds = new Set(
-      state.productListings.filter((l) => productIds.includes(l.product_id)).map((l) => l.id),
+    return executeResearch(
+      this.store,
+      this.agentRuntime,
+      this.evidence,
+      () => this.pipelineRunner.resolveAIProvider(),
+      user,
+      body,
+      onEvent,
     );
-
-    const candidateReviews = state.reviews
-      .filter((r) => listingIds.has(r.product_listing_id))
-      .map((r) => {
-        const text = `${r.title ?? ''} ${r.review_text ?? ''}`.trim();
-        const lower = text.toLowerCase();
-        const overlap = keywords.filter((kw) => lower.includes(kw)).length;
-        return {
-          reviewId: r.id,
-          rating: r.rating,
-          reviewDate: r.review_date,
-          snippet: text.slice(0, 260),
-          overlap,
-        };
-      })
-      .sort((a, b) => b.overlap - a.overlap)
-      .slice(0, 8);
-
-    const aspectStats = state.productAspectSummaries.filter((a) =>
-      productIds.includes(a.product_id),
-    );
-    const truthScores = state.truthScores.filter((t) => productIds.includes(t.product_id));
-
-    const aiProvider = this.pipelineRunner.resolveAIProvider();
-    if (this.store.config.AGENT_ENABLED) {
-      return this.agentRuntime.runAgentTurn({
-        userId: user.userId,
-        userRole: user.role,
-        conversation: conv,
-        productIds,
-        question: body.question,
-        aiProvider,
-        candidateReviews,
-        aspectStats,
-        truthScores,
-        idempotencyKey: body.idempotencyKey,
-        onEvent,
-      });
-    }
-
-    const aiRes = await aiProvider.generateStructured({
-      taskType: 'ASSISTANT_RESPONSE',
-      promptVersion: PROMPT_VERSIONS.ASSISTANT,
-      systemInstruction: buildAssistantSystemPrompt(),
-      userPayload: wrapUntrustedReviewPayload({
-        question: body.question,
-        truthScores,
-        aspectStats,
-        evidenceReviews: candidateReviews,
-      }),
-      schema: AssistantAnswerSchema,
-    });
-
-    // Validate cited review IDs strictly against retrieved candidateReviews
-    const allowedReviewIds = new Set(candidateReviews.map((c) => c.reviewId));
-    const verifiedCitations = aiRes.data.citedReviewIds
-      .filter((id) => allowedReviewIds.has(id))
-      .map((id) => {
-        const match = candidateReviews.find((c) => c.reviewId === id)!;
-        return {
-          reviewId: id,
-          rating: match.rating,
-          reviewDate: match.reviewDate,
-          snippet: match.snippet,
-        };
-      });
-
-    const userMsgTime = new Date().toISOString();
-    const assistantMsgTime = new Date(Date.now() + 1).toISOString();
-
-    const savedAssistantMessage = this.store.mutateLocalState((s) => {
-      s.assistantMessages.push({
-        id: this.store.newId(),
-        conversation_id: conv!.id,
-        role: 'user',
-        content: body.question,
-        citations: [],
-        insufficient_evidence: false,
-        model_metadata: null,
-        created_at: userMsgTime,
-      });
-
-      const assistantMsg = {
-        id: this.store.newId(),
-        conversation_id: conv!.id,
-        role: 'assistant' as const,
-        content: aiRes.data.answer,
-        citations: verifiedCitations as unknown as Json,
-        insufficient_evidence: aiRes.data.insufficientEvidence || candidateReviews.length === 0,
-        model_metadata: {
-          providerId: aiRes.providerId,
-          model: aiRes.model,
-          promptVersion: aiRes.promptVersion,
-          durationMs: aiRes.durationMs,
-        } as unknown as Json,
-        created_at: assistantMsgTime,
-      };
-      s.assistantMessages.push(assistantMsg);
-
-      const targetConv = s.assistantConversations.find((c) => c.id === conv!.id);
-      if (targetConv) targetConv.updated_at = assistantMsgTime;
-
-      s.usageLedger.push({
-        id: this.store.newId(),
-        user_id: user.userId,
-        analysis_job_id: null,
-        scraping_run_id: null,
-        provider: aiRes.providerId,
-        resource_type: 'ai_assistant',
-        units: aiRes.tokenUsage?.totalTokens ?? 0,
-        estimated_cost_usd: aiRes.estimatedCostUsd ?? 0,
-        actual_cost_usd: aiRes.estimatedCostUsd ?? 0,
-        currency: 'USD',
-        metadata: {
-          model: aiRes.model,
-          promptVersion: aiRes.promptVersion,
-          durationMs: aiRes.durationMs,
-        },
-        created_at: assistantMsgTime,
-      });
-
-      return assistantMsg;
-    });
-
-    return {
-      conversationId: conv.id,
-      message: savedAssistantMessage,
-      keyTakeaways: aiRes.data.keyTakeaways,
-      verifiedCitations,
-    };
   }
 
   @Post('ask/stream')
@@ -350,11 +318,34 @@ export class AssistantController {
     response.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     response.setHeader('Cache-Control', 'no-cache, no-transform');
     response.setHeader('Connection', 'keep-alive');
+    response.setHeader('X-Accel-Buffering', 'no');
+    response.flushHeaders();
 
     try {
       await this.ask(user, body, (event) => {
         response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+        (response as Response & { flush?: () => void }).flush?.();
       });
+    } catch (error) {
+      const cancelled =
+        error instanceof Error && /\b(?:cancelled|canceled|aborted)\b/i.test(error.message);
+      if (cancelled) return;
+      const body = error instanceof HttpException ? error.getResponse() : undefined;
+      const message =
+        typeof body === 'string'
+          ? body
+          : body && typeof body === 'object' && 'message' in body
+            ? body.message
+            : 'Research failed. Please retry.';
+      if (!(error instanceof HttpException))
+        this.logger.error(
+          'Assistant research stream failed.',
+          error instanceof Error ? error.stack : undefined,
+        );
+      if (!response.writableEnded)
+        response.write(
+          `event: error\ndata: ${JSON.stringify({ type: 'error', statusCode: error instanceof HttpException ? error.getStatus() : 500, message })}\n\n`,
+        );
     } finally {
       response.end();
     }

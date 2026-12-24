@@ -38,6 +38,6 @@ export function buildStagehandConfig(config: AppConfig): StagehandRuntimeConfig 
     modelBaseUrl: config.STAGEHAND_MODEL_BASE_URL,
     browserbaseApiKey: config.BROWSERBASE_API_KEY,
     browserbaseProjectId: config.BROWSERBASE_PROJECT_ID,
-    chromeExecutablePath: config.CHROME_EXECUTABLE_PATH,
+    chromeExecutablePath: config.CHROME_EXECUTABLE_PATH || config.BROWSER_EXECUTABLE_PATH,
   };
 }

@@ -4,7 +4,7 @@ import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '@producttruth/config';
 import { createLogger } from '@producttruth/logger';
-import { createBullMQWorkerRuntime, pingWorkerRedis } from '@producttruth/worker';
+import { createBullMQWorkerRuntime, pingWorkerRedis } from '@producttruth/worker/runtime';
 import { AppModule } from './app.module';
 import { DataStoreService } from './common/data-store.service';
 import { GlobalHttpExceptionFilter } from './common/http-exception.filter';
@@ -165,35 +165,18 @@ describe('Infrastructure Readiness & No-Silent-Fallback Verification', () => {
       }),
     ).rejects.toThrow(/Supabase insert on "raw_dataset_files" failed \[08006\]/);
 
-    // 2. Verify idempotent review deduplication against existing rows
-    const insertedBatches: unknown[][] = [];
+    // 2. Verify atomic review upsert RPC is called and its dedupe mapping is applied
+    const rpcCalls: Array<{ fn: string; args: Record<string, unknown> }> = [];
     const dedupClient = {
-      from: (table: string) => {
-        if (table !== 'reviews') {
-          throw new Error(`Unexpected table ${table}`);
-        }
+      rpc: async (fn: string, args: Record<string, unknown>) => {
+        rpcCalls.push({ fn, args });
         return {
-          select: () => ({
-            eq: async () => ({
-              data: [
-                {
-                  id: 'existing-rev-1',
-                  source_review_id: 'R-AMZ-1',
-                  content_hash: 'hash-1',
-                },
-                {
-                  id: 'existing-rev-2',
-                  source_review_id: null,
-                  content_hash: 'hash-2',
-                },
-              ],
-              error: null,
-            }),
-          }),
-          insert: async (rows: unknown[]) => {
-            insertedBatches.push(rows);
-            return { data: rows, error: null };
-          },
+          data: [
+            { candidate_id: 'new-dup-by-source-id', review_id: 'existing-rev-1', inserted: false },
+            { candidate_id: 'new-dup-by-hash', review_id: 'existing-rev-2', inserted: false },
+            { candidate_id: 'genuinely-new-rev', review_id: 'genuinely-new-rev', inserted: true },
+          ],
+          error: null,
         };
       },
     };
@@ -264,8 +247,10 @@ describe('Infrastructure Readiness & No-Silent-Fallback Verification', () => {
     expect(res.idMap.get('new-dup-by-source-id')).toBe('existing-rev-1');
     expect(res.idMap.get('new-dup-by-hash')).toBe('existing-rev-2');
     expect(res.idMap.get('genuinely-new-rev')).toBe('genuinely-new-rev');
-    expect(insertedBatches).toHaveLength(1);
-    expect((insertedBatches[0] as Array<{ id: string }>)[0]?.id).toBe('genuinely-new-rev');
+    expect(rpcCalls).toHaveLength(1);
+    expect(rpcCalls[0]?.fn).toBe('upsert_reviews_idempotently');
+    expect(rpcCalls[0]?.args.p_product_listing_id).toBe('listing-1');
+    expect(rpcCalls[0]?.args.p_rows).toHaveLength(3);
   });
 
   it('validates worker REDIS_URL and fails ping cleanly on unreachable Redis', async () => {

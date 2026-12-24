@@ -41,7 +41,9 @@ export default function ComparePage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    apiFetch<{ items: ProductSummaryItem[] }>('/products').then((res) => setProducts(res.items));
+    apiFetch<{ items: ProductSummaryItem[] }>('/products')
+      .then((res) => setProducts(res.items))
+      .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load products'));
   }, []);
 
   function toggle(id: string) {

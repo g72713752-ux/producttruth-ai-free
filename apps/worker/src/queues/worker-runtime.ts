@@ -52,7 +52,7 @@ export function createBullMQWorkerRuntime(params: {
 }): WorkerRuntime {
   const { config, logger, handler } = params;
   validateRedisUrl(config.REDIS_URL);
-  const connection = { url: config.REDIS_URL };
+  const connection = { url: config.REDIS_URL, maxRetriesPerRequest: null };
   const workers: Worker[] = [];
 
   for (const queueName of Object.values(QUEUE_NAMES)) {
@@ -90,6 +90,13 @@ export function createBullMQWorkerRuntime(params: {
         maxStalledCount: 2,
       },
     );
+
+    worker.on('error', (error) => {
+      logger.error('BullMQ worker connection error', {
+        queue: queueName,
+        errorMessage: error.message,
+      });
+    });
 
     worker.on('stalled', (jobId) => {
       logger.warn('Detected stalled BullMQ job', { queue: queueName, job_id: jobId });

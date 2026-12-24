@@ -90,4 +90,30 @@ describe('Supabase PostgreSQL Migrations & RLS Verification', () => {
     expect(stagehandSql).toContain('ADD COLUMN IF NOT EXISTS browser_provider');
     expect(stagehandSql).toContain('UNIQUE (scraping_job_id, page_number)');
   });
+
+  it('creates owner-scoped persistent Agent state with row-level security', () => {
+    const agentStateSql = readFileSync(
+      resolve(MIGRATIONS_DIR, '20261220000008_empiric_agent_state.sql'),
+      'utf8',
+    );
+    expect(agentStateSql).toContain('CREATE TABLE public.empiric_agent_state');
+    expect(agentStateSql).toContain(
+      'ALTER TABLE public.empiric_agent_state ENABLE ROW LEVEL SECURITY',
+    );
+    expect(agentStateSql).toContain("current_setting('empiric.owner', true)");
+    expect(agentStateSql).toContain(
+      'REVOKE ALL ON TABLE public.empiric_agent_state FROM anon, authenticated',
+    );
+  });
+  it('wraps handle_new_user in non-blocking exception handling with logging', () => {
+    const migrationSql = readFileSync(
+      resolve(MIGRATIONS_DIR, '20261223000011_handle_new_user_exception.sql'),
+      'utf8',
+    );
+    expect(migrationSql).toContain('CREATE OR REPLACE FUNCTION public.handle_new_user()');
+    expect(migrationSql).toContain('EXCEPTION WHEN OTHERS THEN');
+    expect(migrationSql).toContain('RAISE WARNING');
+    expect(migrationSql).toContain("'PROFILE_BOOTSTRAP_FAILED'");
+    expect(migrationSql).toContain('RETURN NEW;');
+  });
 });

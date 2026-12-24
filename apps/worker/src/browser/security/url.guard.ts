@@ -1,4 +1,4 @@
-import { isIP } from 'node:net';
+import { isMetadataIpOrHost, isPrivateOrReservedAddress } from '@producttruth/hermes-browser';
 import {
   ALLOWED_MARKETPLACE_DOMAINS,
   MarketplaceResolutionError,
@@ -8,38 +8,13 @@ export interface UrlValidationOptions {
   allowedFixtureOrigin?: string;
 }
 
-function isPrivateOrReservedIp(host: string): boolean {
-  const clean = host.replace(/^\[|\]$/g, '');
-  const ipVersion = isIP(clean);
-  if (ipVersion === 0) return false;
-
-  if (ipVersion === 4) {
-    const parts = clean.split('.').map((n) => Number.parseInt(n, 10));
-    const [a = 0, b = 0] = parts;
-    if (a === 10 || a === 127 || a === 0) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    return false;
-  }
-
-  const lower = clean.toLowerCase();
-  return (
-    lower === '::1' ||
-    lower === '::' ||
-    lower.startsWith('fc') ||
-    lower.startsWith('fd') ||
-    lower.startsWith('fe80:')
-  );
-}
-
 export class UrlGuard {
   static validateNavigationTarget(rawUrl: string, options: UrlValidationOptions = {}): URL {
     let parsed: URL;
     try {
       parsed = new URL(rawUrl.trim());
     } catch {
-      throw new MarketplaceResolutionError('MALFORMED_URL', `Malformed navigation URL: ${rawUrl}`);
+      throw new MarketplaceResolutionError('MALFORMED_URL', 'Malformed navigation URL.');
     }
 
     if (parsed.username || parsed.password) {
@@ -74,7 +49,8 @@ export class UrlGuard {
       hostname.endsWith('.local') ||
       hostname.endsWith('.internal') ||
       hostname.endsWith('.localhost') ||
-      isPrivateOrReservedIp(hostname)
+      isMetadataIpOrHost(hostname) ||
+      isPrivateOrReservedAddress(hostname)
     ) {
       throw new MarketplaceResolutionError(
         'UNSAFE_URL_BLOCKED',

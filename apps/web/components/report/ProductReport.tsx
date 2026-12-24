@@ -451,11 +451,13 @@ export function ProductAssistant({ productId }: { productId: string }) {
   const [answer, setAnswer] = useState<string | null>(null);
   const [citations, setCitations] = useState<Array<{ reviewId: string; snippet: string }>>([]);
   const [asking, setAsking] = useState(false);
+  const [askError, setAskError] = useState<string | null>(null);
 
   async function handleAsk(e: React.FormEvent) {
     e.preventDefault();
     if (!question.trim()) return;
     setAsking(true);
+    setAskError(null);
     try {
       const res = await apiFetch<{
         message: { content: string };
@@ -466,6 +468,8 @@ export function ProductAssistant({ productId }: { productId: string }) {
       });
       setAnswer(res.message.content);
       setCitations(res.verifiedCitations);
+    } catch (err) {
+      setAskError(err instanceof Error ? err.message : 'Unable to answer right now.');
     } finally {
       setAsking(false);
     }
@@ -487,6 +491,7 @@ export function ProductAssistant({ productId }: { productId: string }) {
           {asking ? 'Checking...' : 'Ask'}
         </Button>
       </form>
+      {askError && <p className="text-xs text-red-600">{askError}</p>}
       {answer && (
         <div className="space-y-2 rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800/60">
           <p>{answer}</p>

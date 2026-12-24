@@ -30,14 +30,26 @@ export default function ProductInsightsPage() {
     }>
   >([]);
 
+  const [error, setError] = useState<string | null>(null);
+
   useEffect(() => {
+    let active = true;
+    setError(null);
     Promise.all([
       apiFetch<{ items: typeof history }>(`/products/${params.productId}/score-history`),
       apiFetch<{ items: typeof aspects }>(`/products/${params.productId}/aspects`),
-    ]).then(([h, a]) => {
-      setHistory(h.items);
-      setAspects(a.items);
-    });
+    ])
+      .then(([h, a]) => {
+        if (!active) return;
+        setHistory(h.items);
+        setAspects(a.items);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : 'Unable to load aspects');
+      });
+    return () => {
+      active = false;
+    };
   }, [params.productId]);
 
   return (
@@ -52,6 +64,7 @@ export default function ProductInsightsPage() {
           </Link>
         </div>
 
+        {error && <Card className="border-red-300 bg-red-50 text-sm text-red-700">{error}</Card>}
         <Card className="space-y-3">
           <h2 className="text-lg font-semibold">Aspect Counts</h2>
           <div className="grid gap-3 sm:grid-cols-3">

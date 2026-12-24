@@ -53,7 +53,6 @@ export class SupabaseAdminUsersRepository
 
   private async ensureDefaultSettingsSeeded(): Promise<void> {
     if (this.defaultsSeeded) return;
-    this.defaultsSeeded = true;
 
     const { data: settings, error: setErr } = await this.client
       .from('system_settings')
@@ -152,6 +151,7 @@ export class SupabaseAdminUsersRepository
         .upsert(seedProviders, { onConflict: 'provider_type,provider_name' });
       assertNoDbError('provider_configs', 'seed_defaults', error);
     }
+    this.defaultsSeeded = true;
   }
 
   private async writeAuditLog(params: {
@@ -253,7 +253,7 @@ export class SupabaseAdminUsersRepository
 
   async retryJob(adminUserId: string, jobId: string): Promise<boolean> {
     const job = await this.pipelineBackend.getAnalysisJob(jobId);
-    if (!job) return false;
+    if (!job || job.status !== 'FAILED') return false;
 
     await this.pipelineBackend.updateAnalysisJob(jobId, {
       status: 'QUEUED',
@@ -274,7 +274,14 @@ export class SupabaseAdminUsersRepository
 
   async cancelJob(adminUserId: string, jobId: string): Promise<boolean> {
     const job = await this.pipelineBackend.getAnalysisJob(jobId);
-    if (!job) return false;
+    if (
+      !job ||
+      job.status === 'COMPLETED' ||
+      job.status === 'PARTIAL' ||
+      job.status === 'FAILED' ||
+      job.status === 'CANCELLED'
+    )
+      return false;
 
     await this.pipelineBackend.updateAnalysisJob(jobId, {
       status: 'CANCELLED',
