@@ -6,7 +6,7 @@ The Trust Intelligence Agent is EMPIRIC's shared evidence layer. Its source-awar
 
 ## Trust Intelligence Agent
 
-The Agent can search stored Amazon and Flipkart reviews, compare evidence, answer follow-up questions, retain research history, expand supporting records, and export reports. Citations are checked against retrieved records; when evidence is missing, the Agent says so instead of substituting sample data. Synthetic demo reviews are labeled separately from collected reviews.
+The Agent can search stored Amazon and Flipkart reviews, compare evidence, answer follow-up questions, retain research history, expand supporting records, and export reports. It can also discover real Amazon/Flipkart products from the open web using free public marketplace search and a local browser (no API key or credit card required) plus free web search via Wikipedia/DuckDuckGo Instant Answer, then run the standard analysis pipeline on the discovered product URL. Citations are checked against retrieved records; when evidence is missing, the Agent says so instead of substituting sample data. Synthetic demo reviews are labeled separately from collected reviews.
 
 The current interface also supports source selection, research on simple text/CSV/JSON/Markdown documents, and user-controlled personal memory. Document passages are user-provided material, not independently verified evidence. Reddit and LinkedIn are planned connectors only and are not available sources.
 

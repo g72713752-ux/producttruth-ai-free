@@ -10,6 +10,7 @@ Updated: 2026-12-24 (Local Apify Actor service integration + Stagehand rollback 
 - **Docker**: Not installed locally (`supabase start` and local Redis container blocked until Docker is installed)
 - **External Credentials**: Local `.env` (gitignored) configured for TokenRouter AI and local Apify actor service (`http://127.0.0.1:8090`); no Apify cloud token is required for local scraping. Supabase, Redis, Browserbase, Vercel, and GitHub secrets remain unset locally.
 - **Scraping Architecture**: Standard live jobs prefer `SCRAPING_PROVIDER=apify` (local actor clones `MgqDrxBkXJGDF4P7I` / `R8WeJwLuzLZ6g4Bkk`) via Node 22 built-in `fetch`; legacy `SCRAPING_PROVIDER=browser` (Hermes) and `SCRAPING_PROVIDER=stagehand` remain documented rollback paths. Sample mode stays fixture; BYOK stays retired; no silent fixture fallback outside tests.
+- **Trust Agent free web/browser search**: Added `search_products` (free public Flipkart/Amazon marketplace discovery through direct public HTML and the local Chromium browser, with no API key or credit card) and `web_search` (free Wikipedia/DuckDuckGo Instant Answer plus product discovery), wired into the agent tool loop so requests like finding a random product from the browser flow into `analyze_product` and produce cited evidence-backed answers. Live preview smoke verified `search_products → analyze_product → cited answer` end-to-end.
 
 ## Milestone Tracking
 

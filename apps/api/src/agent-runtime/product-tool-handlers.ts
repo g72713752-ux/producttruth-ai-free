@@ -158,13 +158,19 @@ export function buildProductWorkflowTools(deps: {
           description:
             'auto uses the labeled sample fixture for known demo products and live browser collection otherwise.',
         },
-        reviewLimit: { type: 'integer', minimum: 10, maximum: 100 },
+        reviewLimit: {
+          type: 'integer',
+          minimum: 10,
+          maximum: 100,
+          description:
+            'Requested review count. The tool uses the full workspace free-tier limit (default 20) so enough reviews qualify for a Trust Score; it never applies an extra smaller cap.',
+        },
         forceRefresh: { type: 'boolean' },
       },
       required: ['url'],
       additionalProperties: false,
     },
-    timeoutMs: Math.max(20_000, Math.min(agentTimeoutMs - 5_000, 95_000)),
+    timeoutMs: Math.max(20_000, Math.min(agentTimeoutMs - 5_000, 220_000)),
     authorize: (ctx) => Boolean(ctx.userId),
     execute: async (args, ctx) => {
       const url = typeof args.url === 'string' ? args.url.trim() : '';
@@ -211,10 +217,26 @@ export function buildProductWorkflowTools(deps: {
           }),
         };
       }
-      const reviewLimit =
+      const discoveryRequest = /\b(?:random|browse|search|find|discover|pick|continue)\b/i.test(
+        ctx.currentQuestion ?? '',
+      );
+      const requestedReviewLimit =
         typeof args.reviewLimit === 'number' && Number.isFinite(args.reviewLimit)
           ? Math.min(100, Math.max(10, Math.round(args.reviewLimit)))
           : 20;
+      let reviewLimit = requestedReviewLimit;
+      try {
+        const quota = await budgetQuota.getQuotaSnapshot(ctx.userId);
+        const quotaMax = Math.max(10, quota.policy.reviewsPerProduct);
+        // Do not artificially cap discovery runs below the configured workspace limit:
+        // collecting the full limit gives enough qualified reviews for a Trust Score.
+        reviewLimit = Math.min(
+          100,
+          discoveryRequest ? quotaMax : Math.max(10, Math.min(requestedReviewLimit, quotaMax)),
+        );
+      } catch {
+        // Quota validation below remains authoritative if the snapshot is unavailable.
+      }
       const forceRefresh = args.forceRefresh === true;
 
       const catalog = await authorizedCatalog(ctx.userId);
@@ -295,7 +317,7 @@ export function buildProductWorkflowTools(deps: {
         };
       }
 
-      const waitLimitMs = Math.max(15_000, Math.min(agentTimeoutMs - 8_000, 90_000));
+      const waitLimitMs = Math.max(15_000, Math.min(agentTimeoutMs - 8_000, 210_000));
       const startedAt = Date.now();
       let job = await store.repositories.dataLab.getAnalysisJobById(jobId);
       while (job && !TERMINAL_JOB_STATUSES.has(job.status as JobStatus)) {

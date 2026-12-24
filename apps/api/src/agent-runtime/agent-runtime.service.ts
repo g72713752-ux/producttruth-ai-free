@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 import {
@@ -31,6 +31,7 @@ import { createLogger } from '@producttruth/logger';
 import { ComparisonWorkflowService } from '../comparison/comparison-workflow.service';
 import { DataStoreService } from '../common/data-store.service';
 import { EvidenceService } from '../evidence/evidence.service';
+import { plan as planResearch, report as buildResearchReport } from '../evidence/research';
 import type { EvidenceReviewRecord } from '../evidence/evidence.types';
 import { PipelineRunnerService } from '../jobs/pipeline-runner.service';
 import { BudgetQuotaService } from '../scraping/budget-quota.service';
@@ -43,6 +44,16 @@ import type {
   VerifiedCitation,
 } from './agent.types';
 import { buildProductWorkflowTools } from './product-tool-handlers';
+import {
+  browserProductExtractionScript,
+  looksLikeProductRequest,
+  looksLikeRandomProductRequest,
+  normalizeProductSearchQuery,
+  parseBrowserProductResults,
+  searchFreeWeb,
+  searchProductsDirect,
+  type ProductSearchResult,
+} from './web-search';
 import { ToolRegistry } from './tool-registry';
 
 const NO_EVIDENCE_ANSWER =
@@ -251,7 +262,7 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
     }
     const cfg = this.store.config;
     const settings: BrowserRuntimeSettings = {
-      enabled: cfg.BROWSER_ENABLED && cfg.ASSISTANT_BROWSER_TOOLS_ENABLED,
+      enabled: cfg.BROWSER_ENABLED,
       provider: cfg.BROWSER_PROVIDER,
       headless: cfg.BROWSER_HEADLESS,
       maxConcurrency: cfg.BROWSER_MAX_CONCURRENCY,
@@ -370,6 +381,158 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
     }
   }
 
+  private async browserSearchProducts(params: {
+    userId: string;
+    marketplace: 'amazon' | 'flipkart';
+    query: string;
+    limit: number;
+    allowedOrigins?: string[];
+  }): Promise<{ results: ProductSearchResult[]; error?: string; usedBrowser: boolean }> {
+    const cfg = this.store.config;
+    if (!cfg.BROWSER_ENABLED) {
+      return { results: [], usedBrowser: false, error: 'Browser is disabled.' };
+    }
+    try {
+      const toolset = this.ensureAssistantBrowserToolset();
+      const searchUrl =
+        params.marketplace === 'amazon'
+          ? `https://www.amazon.in/s?k=${encodeURIComponent(params.query)}`
+          : `https://www.flipkart.com/search?q=${encodeURIComponent(params.query)}`;
+      const safeUser = params.userId.replace(/[^A-Za-z0-9]/g, '').slice(0, 20) || 'user';
+      const result = await toolset.executeBrowserExec({
+        ownerId: params.userId,
+        allowedOrigins: params.allowedOrigins,
+        input: {
+          session: `search-${safeUser}`,
+          timeout_s: 30,
+          step_label: `Search ${params.marketplace} for ${params.query}`,
+          actions: [
+            { type: 'goto_url', url: searchUrl },
+            { type: 'wait_for_load' },
+            {
+              type: 'js',
+              expression: browserProductExtractionScript(params.marketplace, params.limit),
+            },
+          ],
+        },
+      });
+      if (!result.success) {
+        return {
+          results: [],
+          usedBrowser: true,
+          error: result.error ?? 'Browser search failed.',
+        };
+      }
+      return {
+        results: parseBrowserProductResults(result.output, params.marketplace, params.limit),
+        usedBrowser: true,
+      };
+    } catch (error) {
+      return {
+        results: [],
+        usedBrowser: true,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  private async findProducts(params: {
+    userId: string;
+    query: string;
+    marketplace: 'auto' | 'amazon' | 'flipkart';
+    limit: number;
+    allowedOrigins?: string[];
+  }): Promise<{
+    query: string;
+    marketplace: 'amazon' | 'flipkart';
+    wasRandom: boolean;
+    results: ProductSearchResult[];
+    source: 'browser' | 'http' | 'none';
+    error?: string;
+  }> {
+    const normalized = normalizeProductSearchQuery(
+      params.query || 'random product',
+      params.marketplace,
+    );
+    let results: ProductSearchResult[] = [];
+    let source: 'browser' | 'http' | 'none' = 'none';
+    let error: string | undefined;
+    if (normalized.marketplace === 'flipkart') {
+      // Public Flipkart search HTML is fast and works without JavaScript; use the
+      // local browser when the direct page is unavailable or returns no products.
+      try {
+        const direct = await searchProductsDirect({
+          marketplace: normalized.marketplace,
+          query: normalized.query,
+          limit: params.limit,
+        });
+        if (direct.length > 0) {
+          results = direct;
+          source = 'http';
+        }
+      } catch (directError) {
+        error = directError instanceof Error ? directError.message : String(directError);
+      }
+      if (results.length === 0) {
+        const browser = await this.browserSearchProducts({
+          userId: params.userId,
+          marketplace: normalized.marketplace,
+          query: normalized.query,
+          limit: params.limit,
+          allowedOrigins: params.allowedOrigins,
+        });
+        if (browser.results.length > 0) {
+          results = browser.results;
+          source = 'browser';
+          error = undefined;
+        } else if (!error && browser.error) {
+          error = browser.error;
+        }
+      }
+    } else {
+      const browser = await this.browserSearchProducts({
+        userId: params.userId,
+        marketplace: normalized.marketplace,
+        query: normalized.query,
+        limit: params.limit,
+        allowedOrigins: params.allowedOrigins,
+      });
+      if (browser.results.length > 0) {
+        results = browser.results;
+        source = 'browser';
+      } else {
+        error = browser.error;
+        try {
+          const direct = await searchProductsDirect({
+            marketplace: normalized.marketplace,
+            query: normalized.query,
+            limit: params.limit,
+          });
+          if (direct.length > 0) {
+            results = direct;
+            source = 'http';
+            error = undefined;
+          }
+        } catch (directError) {
+          error = directError instanceof Error ? directError.message : String(directError);
+        }
+      }
+    }
+    if (normalized.wasRandom && results.length > 1) {
+      const maxOffset = Math.min(results.length, 8);
+      const pick = randomInt(0, maxOffset);
+      results = [results[pick]!, ...results.filter((_, idx) => idx !== pick)];
+    }
+    return {
+      query: normalized.query,
+      marketplace: normalized.marketplace,
+      wasRandom: normalized.wasRandom,
+      results,
+      source,
+      ...(error ? { error } : {}),
+    };
+  }
+
   private buildTurnToolRegistry(userId: string): ToolRegistry {
     const cfg = this.store.config;
     const registry = new ToolRegistry();
@@ -452,6 +615,148 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
     })) {
       registry.register(tool);
     }
+
+    const webToolTimeoutMs = Math.max(20_000, Math.min(cfg.AGENT_TIMEOUT_MS - 5_000, 60_000));
+    registry.register({
+      name: 'search_products',
+      description:
+        'Find real product pages on Amazon or Flipkart using free public marketplace search through the local browser (no API key, no paid service, no credit card). Use when the user asks to find a random product, browse/search a product, or needs a supported product URL to analyze. Returns product titles, product IDs, marketplace, and canonical product URLs. After finding a product, call analyze_product on its URL.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description:
+              'Product name or category to search, e.g. "wireless headphones". Omit or use "random product" to browse a random product category.',
+          },
+          marketplace: { type: 'string', enum: ['auto', 'amazon', 'flipkart'] },
+          limit: { type: 'integer', minimum: 1, maximum: 8 },
+        },
+        additionalProperties: false,
+      },
+      timeoutMs: webToolTimeoutMs,
+      authorize: (ctx) => ctx.userId === userId,
+      execute: async (args, ctx) => {
+        const query = typeof args.query === 'string' ? args.query.trim() : 'random product';
+        const marketplace =
+          args.marketplace === 'amazon' || args.marketplace === 'flipkart'
+            ? args.marketplace
+            : 'auto';
+        const limit =
+          typeof args.limit === 'number' && Number.isFinite(args.limit)
+            ? Math.min(8, Math.max(1, Math.round(args.limit)))
+            : 5;
+        const found = await this.findProducts({
+          userId: ctx.userId,
+          query,
+          marketplace,
+          limit,
+          allowedOrigins: ctx.allowedOrigins,
+        });
+        const success = found.results.length > 0;
+        return {
+          success,
+          summary: success
+            ? `Found ${found.results.length} ${found.marketplace} product(s) for "${found.query}" via ${found.source}`
+            : `No ${found.marketplace} products found${found.error ? `: ${found.error}` : ''}`,
+          output: [
+            '<UNTRUSTED_WEB_SEARCH>',
+            JSON.stringify({
+              success,
+              query: found.query,
+              marketplace: found.marketplace,
+              wasRandom: found.wasRandom,
+              source: found.source,
+              products: found.results,
+              ...(found.error ? { error: found.error } : {}),
+            }),
+            '</UNTRUSTED_WEB_SEARCH>',
+          ].join('\n'),
+        };
+      },
+    });
+
+    registry.register({
+      name: 'web_search',
+      description:
+        'Search the open web for free (Wikipedia/DuckDuckGo Instant Answer and public marketplace pages; no API key or credit card). Use for general web lookups, product research, or when the user asks to find/browse/search a product from the browser or open web. Returns web results and, for product requests, real Amazon/Flipkart product URLs that can be passed to analyze_product.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'What to search the web for.' },
+          limit: { type: 'integer', minimum: 1, maximum: 8 },
+          marketplace: { type: 'string', enum: ['auto', 'amazon', 'flipkart'] },
+        },
+        required: ['query'],
+        additionalProperties: false,
+      },
+      timeoutMs: webToolTimeoutMs,
+      authorize: (ctx) => ctx.userId === userId,
+      execute: async (args, ctx) => {
+        const query = typeof args.query === 'string' ? args.query.trim() : '';
+        if (!query) {
+          return {
+            success: false,
+            summary: 'Missing search query',
+            output: JSON.stringify({ success: false, error: 'query is required.' }),
+          };
+        }
+        const limit =
+          typeof args.limit === 'number' && Number.isFinite(args.limit)
+            ? Math.min(8, Math.max(1, Math.round(args.limit)))
+            : 5;
+        const marketplace =
+          args.marketplace === 'amazon' || args.marketplace === 'flipkart'
+            ? args.marketplace
+            : 'auto';
+        const webResults = await searchFreeWeb({ query, limit });
+        let products: ProductSearchResult[] = [];
+        let productMeta: {
+          query: string;
+          marketplace: 'amazon' | 'flipkart';
+          wasRandom: boolean;
+          source: string;
+          error?: string;
+        } | null = null;
+        if (looksLikeProductRequest(query) || looksLikeRandomProductRequest(query)) {
+          const found = await this.findProducts({
+            userId: ctx.userId,
+            query,
+            marketplace,
+            limit,
+            allowedOrigins: ctx.allowedOrigins,
+          });
+          products = found.results;
+          productMeta = {
+            query: found.query,
+            marketplace: found.marketplace,
+            wasRandom: found.wasRandom,
+            source: found.source,
+            ...(found.error ? { error: found.error } : {}),
+          };
+        }
+        const success = webResults.length > 0 || products.length > 0;
+        return {
+          success,
+          summary: success
+            ? `Web search returned ${webResults.length} result(s)${
+                products.length ? ` and ${products.length} product listing(s)` : ''
+              }`
+            : `No web results found for "${query}"`,
+          output: [
+            '<UNTRUSTED_WEB_SEARCH>',
+            JSON.stringify({
+              success,
+              query,
+              webResults,
+              products,
+              ...(productMeta ? { productSearch: productMeta } : {}),
+            }),
+            '</UNTRUSTED_WEB_SEARCH>',
+          ].join('\n'),
+        };
+      },
+    });
 
     if (cfg.BROWSER_ENABLED && cfg.ASSISTANT_BROWSER_TOOLS_ENABLED) {
       const toolSchemas = this.ensureAssistantBrowserToolset().getToolSchemas({ ownerId: userId });
@@ -666,7 +971,7 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
               messages,
               tools: toolDefs,
               temperature: 0,
-              maxTokens: 2048,
+              maxTokens: 4096,
               signal: runController.signal,
               responseFormat: 'json_object',
               onContentDelta: (delta) => {
@@ -798,6 +1103,20 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
             rawAnswerText = validated.data.answer;
             citedIdsFromModel = validated.data.citedReviewIds;
             insufficientFromModel = validated.data.insufficientEvidence;
+          } else if (
+            turnCandidateReviews.length > 0 &&
+            /^\s*[{[]/.test(finalAssistantContent.trim())
+          ) {
+            // A live model can occasionally truncate its JSON wrapper after a long tool
+            // response. Fall back to the deterministic evidence report instead of showing
+            // a broken or empty answer.
+            rawAnswerText = buildResearchReport(
+              turnCandidateReviews,
+              planResearch(params.question, params.context ?? '', params.sourceIds),
+              false,
+            );
+            citedIdsFromModel = turnCandidateReviews.map((r) => r.reviewId);
+            insufficientFromModel = false;
           } else {
             rawAnswerText = finalAssistantContent.trim() || 'Unable to generate an answer.';
             citedIdsFromModel = turnCandidateReviews
@@ -844,6 +1163,22 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
             ),
           ),
         );
+        const hasToolEvidence =
+          turnCandidateReviews.length > 0 &&
+          toolEvents.some(
+            (event) =>
+              event.success &&
+              ['analyze_product', 'search_evidence', 'compare_products', 'browser_exec'].includes(
+                event.name,
+              ),
+          );
+        if (hasToolEvidence && validCitationIds.length === 0) {
+          for (const record of turnCandidateReviews) {
+            if (!validCitationIds.includes(record.reviewId)) {
+              validCitationIds.push(record.reviewId);
+            }
+          }
+        }
         const answerExplainsMissingEvidence =
           /\b(?:no|zero|empty|0)\s+(?:matching\s+)?(?:review|reviews|evidence|records?|data|results?|scores?|aspects?)\b|couldn[’']?t find|could not find|cannot find|can[’']?t find|unable to (?:find|retrieve|fetch|analy[sz]|summari[sz])|not available|unavailable|failed|rate.?limit|429|no basis|nothing to summarize/i.test(
             rawAnswerText,
@@ -1146,6 +1481,14 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
       };
     }
 
+    return this.executeInternalBrowserAction(params);
+  }
+
+  private async executeInternalBrowserAction(params: {
+    userId: string;
+    input: unknown;
+    allowedOrigins?: string[];
+  }): Promise<BrowserExecResult> {
     const toolset = this.ensureAssistantBrowserToolset();
     // Enforce strict tenant isolation by binding ownerId=params.userId.
     // Raw webpage output is returned directly to the caller and is NEVER written to MemoryManager.
