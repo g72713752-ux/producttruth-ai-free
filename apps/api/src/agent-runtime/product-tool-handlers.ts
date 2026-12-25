@@ -161,16 +161,15 @@ export function buildProductWorkflowTools(deps: {
         reviewLimit: {
           type: 'integer',
           minimum: 1,
-          maximum: 1000,
           description:
-            'Requested review count (default 20). There is no free-tier review cap; the requested count is passed to the collection provider up to its configured technical maximum.',
+            'Optional requested review count. Omit this for Trust Agent runs to use the full configured provider maximum (no fixed default limit). The Analyze page keeps its own default of 20.',
         },
         forceRefresh: { type: 'boolean' },
       },
       required: ['url'],
       additionalProperties: false,
     },
-    timeoutMs: Math.max(20_000, Math.min(agentTimeoutMs - 5_000, 220_000)),
+    timeoutMs: Math.max(20_000, Math.min(agentTimeoutMs - 5_000, 1_800_000)),
     authorize: (ctx) => Boolean(ctx.userId),
     execute: async (args, ctx) => {
       const url = typeof args.url === 'string' ? args.url.trim() : '';
@@ -217,13 +216,18 @@ export function buildProductWorkflowTools(deps: {
           }),
         };
       }
-      const requestedReviewLimit =
+      const configuredProviderCeiling = Math.max(
+        store.config.APIFY_MAX_REVIEWS_PER_PRODUCT,
+        store.config.BROWSER_MAX_REVIEWS_PER_PRODUCT,
+        store.config.STAGEHAND_MAX_REVIEWS_PER_PRODUCT,
+      );
+      const reviewLimit =
         typeof args.reviewLimit === 'number' && Number.isFinite(args.reviewLimit)
-          ? Math.min(1000, Math.max(1, Math.round(args.reviewLimit)))
-          : 20;
-      // Trust Agent has no free-tier review cap; the collection provider applies
-      // only its own configured technical maximum.
-      const reviewLimit = requestedReviewLimit;
+          ? Math.max(1, Math.round(args.reviewLimit))
+          : configuredProviderCeiling;
+      // Trust Agent has no default review limit: when the caller does not
+      // request a count, use the full configured provider capacity. The Analyze
+      // page remains the place where a manual default of 20 is selected.
       const forceRefresh = args.forceRefresh === true;
 
       const catalog = await authorizedCatalog(ctx.userId);
@@ -236,7 +240,24 @@ export function buildProductWorkflowTools(deps: {
       );
       if (existing && !forceRefresh) {
         const report = await store.repositories.products.getProductReport(existing.id);
-        if (report && report.reviewVolume.totalStored > 0) {
+        const lastScoreJobId = report?.truthScore?.analysis_job_id ?? null;
+        const lastScoreJob = lastScoreJobId
+          ? await store.repositories.dataLab.getAnalysisJobById(lastScoreJobId)
+          : null;
+        const completedScoreJob =
+          lastScoreJob &&
+          (lastScoreJob.status === 'COMPLETED' || lastScoreJob.status === 'PARTIAL');
+        // Reuse only when the stored report is internally consistent and its
+        // completed analysis actually covered the requested review limit.
+        // Otherwise re-run so Trust Agent (which defaults to full provider
+        // capacity when reviewLimit is omitted) does not silently reuse an old
+        // 20-review snapshot or a failed run's leftover review rows.
+        const reusable =
+          Boolean(report && report.truthScore && completedScoreJob) &&
+          report!.reviewVolume.totalStored > 0 &&
+          report!.reviewVolume.totalStored <= report!.reviewVolume.collected &&
+          (lastScoreJob?.requested_review_limit ?? 0) >= reviewLimit;
+        if (reusable && report) {
           const retrieved = await evidence.retrieve({
             productIds: [existing.id],
             question: '',
@@ -304,7 +325,7 @@ export function buildProductWorkflowTools(deps: {
         };
       }
 
-      const waitLimitMs = Math.max(15_000, Math.min(agentTimeoutMs - 8_000, 210_000));
+      const waitLimitMs = Math.max(15_000, Math.min(agentTimeoutMs - 8_000, 1_790_000));
       const startedAt = Date.now();
       let job = await store.repositories.dataLab.getAnalysisJobById(jobId);
       while (job && !TERMINAL_JOB_STATUSES.has(job.status as JobStatus)) {

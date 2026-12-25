@@ -321,6 +321,15 @@ export class AssistantController {
     response.setHeader('X-Accel-Buffering', 'no');
     response.flushHeaders();
 
+    // Keep the SSE connection alive while long-running agent tools (for example
+    // full-review live product analysis) are executing. Without periodic bytes,
+    // browsers/proxies can time out an otherwise successful request.
+    const heartbeat = setInterval(() => {
+      if (!response.writableEnded && !response.destroyed) {
+        response.write(': keep-alive\n\n');
+      }
+    }, 15_000);
+
     try {
       await this.ask(user, body, (event) => {
         response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
@@ -347,6 +356,7 @@ export class AssistantController {
           `event: error\ndata: ${JSON.stringify({ type: 'error', statusCode: error instanceof HttpException ? error.getStatus() : 500, message })}\n\n`,
         );
     } finally {
+      clearInterval(heartbeat);
       response.end();
     }
   }

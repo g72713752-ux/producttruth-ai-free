@@ -109,7 +109,14 @@ export interface AIExecutionRecord {
 export class ProductIntelligencePipeline {
   readonly executions: AIExecutionRecord[] = [];
 
-  constructor(private readonly aiProvider: AIProvider) {}
+  constructor(
+    private readonly aiProvider: AIProvider,
+    private readonly onProgress?: (progress: {
+      taskType: string;
+      completedBatches: number;
+      totalBatches: number;
+    }) => void,
+  ) {}
 
   async runSentimentAnalysis(
     reviews: IntelligenceReviewRecord[],
@@ -118,7 +125,9 @@ export class ProductIntelligencePipeline {
     if (eligible.length === 0) return [];
 
     const results: ReviewSentimentResult[] = [];
-    const batchSize = 5;
+    const largeSet = eligible.length > 120;
+    const batchSize = largeSet ? 40 : eligible.length > 25 ? 15 : 5;
+    const chunkSize = largeSet ? 5 : eligible.length > 25 ? 3 : 2;
     const nowIso = new Date().toISOString();
 
     const batches: IntelligenceReviewRecord[][] = [];
@@ -126,14 +135,16 @@ export class ProductIntelligencePipeline {
       batches.push(eligible.slice(i, i + batchSize));
     }
 
-    for (let b = 0; b < batches.length; b += 2) {
-      const chunk = batches.slice(b, b + 2);
+    let completedSentimentBatches = 0;
+    for (let b = 0; b < batches.length; b += chunkSize) {
+      const chunk = batches.slice(b, b + chunkSize);
       const responses = await Promise.all(
         chunk.map((batch) =>
           this.aiProvider
             .generateStructured({
               taskType: 'SENTIMENT_CLASSIFICATION',
               promptVersion: PROMPT_VERSIONS.SENTIMENT,
+              maxTokens: 8192,
               systemInstruction: buildSentimentSystemPrompt(),
               userPayload: wrapUntrustedReviewPayload({
                 reviews: batch.map((r) => ({
@@ -173,6 +184,12 @@ export class ProductIntelligencePipeline {
           });
         }
       }
+      completedSentimentBatches += chunk.length;
+      this.onProgress?.({
+        taskType: 'SENTIMENT_CLASSIFICATION',
+        completedBatches: completedSentimentBatches,
+        totalBatches: batches.length,
+      });
     }
 
     return results;
@@ -192,21 +209,25 @@ export class ProductIntelligencePipeline {
 
     const taxonomy = getAspectTaxonomyForCategory(category);
     const extractedAll: ExtractedAspectItem[] = [];
-    const batchSize = 4;
+    const largeSet = qualified.length > 120;
+    const batchSize = largeSet ? 20 : qualified.length > 25 ? 10 : 4;
+    const chunkSize = largeSet ? 5 : qualified.length > 25 ? 3 : 2;
 
     const batches: IntelligenceReviewRecord[][] = [];
     for (let i = 0; i < qualified.length; i += batchSize) {
       batches.push(qualified.slice(i, i + batchSize));
     }
 
-    for (let b = 0; b < batches.length; b += 2) {
-      const chunk = batches.slice(b, b + 2);
+    let completedAspectBatches = 0;
+    for (let b = 0; b < batches.length; b += chunkSize) {
+      const chunk = batches.slice(b, b + chunkSize);
       const responses = await Promise.all(
         chunk.map((batch) =>
           this.aiProvider
             .generateStructured({
               taskType: 'ASPECT_EXTRACTION',
               promptVersion: PROMPT_VERSIONS.ASPECTS,
+              maxTokens: 8192,
               systemInstruction: buildAspectSystemPrompt(taxonomy),
               userPayload: wrapUntrustedReviewPayload({
                 taxonomy,
@@ -253,6 +274,12 @@ export class ProductIntelligencePipeline {
           }
         }
       }
+      completedAspectBatches += chunk.length;
+      this.onProgress?.({
+        taskType: 'ASPECT_EXTRACTION',
+        completedBatches: completedAspectBatches,
+        totalBatches: batches.length,
+      });
     }
 
     const grouped = new Map<string, ExtractedAspectItem[]>();

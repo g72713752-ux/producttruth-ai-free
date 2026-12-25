@@ -112,6 +112,49 @@ describe('ProductIntelligencePipeline & AI Providers', () => {
     ).rejects.toThrow(AIOutputValidationError);
   });
 
+  it('retries transient malformed structured AI output and succeeds', async () => {
+    let calls = 0;
+    const fetchMock = vi.fn(async () => {
+      calls++;
+      const content =
+        calls === 1
+          ? 'not json at all'
+          : JSON.stringify({
+              items: [
+                {
+                  reviewId: 'R1',
+                  sentimentLabel: 'POSITIVE',
+                  positiveProb: 0.9,
+                  neutralProb: 0.05,
+                  negativeProb: 0.05,
+                  confidence: 0.9,
+                },
+              ],
+            });
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content } }],
+          usage: { prompt_tokens: 5, completion_tokens: 5, total_tokens: 10 },
+        }),
+        { status: 200 },
+      );
+    });
+    const provider = new OpenAICompatibleAIProvider({
+      apiKey: 'sk-test-fake',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    const result = await provider.generateStructured({
+      taskType: 'SENTIMENT_CLASSIFICATION',
+      promptVersion: 'v1',
+      systemInstruction: 'Classify',
+      userPayload: '{}',
+      schema: SentimentClassificationOutputSchema,
+    });
+    expect(calls).toBe(2);
+    expect(result.data.items).toHaveLength(1);
+    expect(result.data.items[0]?.reviewId).toBe('R1');
+  });
+
   it('supports live agent turns and OpenAI-compatible tool calls', async () => {
     const fetchMock = vi.fn(
       async () =>

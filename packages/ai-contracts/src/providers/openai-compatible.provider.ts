@@ -131,84 +131,133 @@ export class OpenAICompatibleAIProvider implements AIProvider {
       requestBody.reasoning_effort = effort;
     }
 
-    let response: Response | null = null;
-    let lastError: unknown;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${this.options.apiKey}`,
-          },
-          body: JSON.stringify(requestBody),
-          signal: AbortSignal.timeout(this.timeoutMs),
-        });
-        if (response.ok || (response.status !== 429 && response.status < 500) || attempt === 1) {
-          break;
+    const maxValidationAttempts = 3;
+    let lastValidationError: AIOutputValidationError | null = null;
+
+    for (
+      let validationAttempt = 0;
+      validationAttempt < maxValidationAttempts;
+      validationAttempt++
+    ) {
+      let response: Response | null = null;
+      let lastError: unknown;
+      const maxAttempts = 5;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+          response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${this.options.apiKey}`,
+            },
+            body: JSON.stringify(requestBody),
+            signal: AbortSignal.timeout(this.timeoutMs),
+          });
+          if (response.ok) break;
+          if (response.status !== 429 && response.status < 500) break;
+          if (attempt === maxAttempts - 1) break;
+        } catch (err) {
+          lastError = err;
+          const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err);
+          const transient = /timeout|abort|econnreset|fetch failed|network/i.test(msg);
+          if (!transient || attempt === maxAttempts - 1) {
+            throw err;
+          }
         }
-      } catch (err) {
-        lastError = err;
-        const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err);
-        const transient = /timeout|abort|econnreset|fetch failed|network/i.test(msg);
-        if (!transient || attempt === 1) {
-          throw err;
-        }
+        const retryAfter = Number(response?.headers?.get?.('retry-after'));
+        const waitMs =
+          Number.isFinite(retryAfter) && retryAfter > 0
+            ? Math.min(retryAfter * 1000, 30_000)
+            : Math.min(2000 * 2 ** attempt, 15_000);
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
       }
-      await new Promise((r) => setTimeout(r, 1500));
+
+      if (!response) {
+        throw lastError instanceof Error ? lastError : new Error('AI request failed.');
+      }
+
+      if (!response.ok) {
+        const errBody = await response.text().catch(() => '');
+        throw new Error(
+          `AI provider (${this.providerId}) HTTP ${response.status}: ${errBody.slice(0, 300)}`,
+        );
+      }
+
+      let json: OpenAIChatCompletionResponse;
+      try {
+        json = (await response.json()) as OpenAIChatCompletionResponse;
+      } catch {
+        lastValidationError = new AIOutputValidationError(
+          'AI provider returned invalid response JSON.',
+        );
+        if (validationAttempt < maxValidationAttempts - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 500 * (validationAttempt + 1)));
+          continue;
+        }
+        throw lastValidationError;
+      }
+
+      const rawContent = json.choices?.[0]?.message?.content;
+      if (!rawContent) {
+        lastValidationError = new AIOutputValidationError(
+          'AI provider returned empty message content.',
+        );
+        if (validationAttempt < maxValidationAttempts - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 500 * (validationAttempt + 1)));
+          continue;
+        }
+        throw lastValidationError;
+      }
+
+      let parsedJson: unknown;
+      try {
+        parsedJson = JSON.parse(extractJsonText(rawContent));
+      } catch {
+        lastValidationError = new AIOutputValidationError('AI provider returned non-JSON content.');
+        if (validationAttempt < maxValidationAttempts - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 500 * (validationAttempt + 1)));
+          continue;
+        }
+        throw lastValidationError;
+      }
+
+      const validated = request.schema.safeParse(parsedJson);
+      if (!validated.success) {
+        const details = validated.error.issues
+          .map((i) => `${i.path.join('.')}: ${i.message}`)
+          .join('; ');
+        lastValidationError = new AIOutputValidationError(
+          `AI structured output failed schema validation: ${details}`,
+        );
+        if (validationAttempt < maxValidationAttempts - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 500 * (validationAttempt + 1)));
+          continue;
+        }
+        throw lastValidationError;
+      }
+
+      const inputTokens = json.usage?.prompt_tokens ?? 0;
+      const outputTokens = json.usage?.completion_tokens ?? 0;
+      const totalTokens = json.usage?.total_tokens ?? inputTokens + outputTokens;
+
+      return {
+        providerId: this.providerId,
+        model: this.model,
+        promptVersion: request.promptVersion,
+        taskType: request.taskType,
+        data: validated.data,
+        durationMs: Math.max(1, Date.now() - start),
+        tokenUsage: { inputTokens, outputTokens, totalTokens },
+        estimatedCostUsd: this.model.includes('free')
+          ? 0
+          : Math.round(((inputTokens * 0.00015 + outputTokens * 0.0006) / 1000) * 1e6) / 1e6,
+        validationStatus: 'VALID',
+      };
     }
 
-    if (!response) {
-      throw lastError instanceof Error ? lastError : new Error('AI request failed.');
-    }
-
-    if (!response.ok) {
-      const errBody = await response.text().catch(() => '');
-      throw new Error(
-        `AI provider (${this.providerId}) HTTP ${response.status}: ${errBody.slice(0, 300)}`,
-      );
-    }
-
-    const json = (await response.json()) as OpenAIChatCompletionResponse;
-    const rawContent = json.choices?.[0]?.message?.content;
-    if (!rawContent) {
-      throw new AIOutputValidationError('AI provider returned empty message content.');
-    }
-
-    let parsedJson: unknown;
-    try {
-      parsedJson = JSON.parse(extractJsonText(rawContent));
-    } catch {
-      throw new AIOutputValidationError('AI provider returned non-JSON content.');
-    }
-
-    const validated = request.schema.safeParse(parsedJson);
-    if (!validated.success) {
-      const details = validated.error.issues
-        .map((i) => `${i.path.join('.')}: ${i.message}`)
-        .join('; ');
-      throw new AIOutputValidationError(
-        `AI structured output failed schema validation: ${details}`,
-      );
-    }
-
-    const inputTokens = json.usage?.prompt_tokens ?? 0;
-    const outputTokens = json.usage?.completion_tokens ?? 0;
-    const totalTokens = json.usage?.total_tokens ?? inputTokens + outputTokens;
-
-    return {
-      providerId: this.providerId,
-      model: this.model,
-      promptVersion: request.promptVersion,
-      taskType: request.taskType,
-      data: validated.data,
-      durationMs: Math.max(1, Date.now() - start),
-      tokenUsage: { inputTokens, outputTokens, totalTokens },
-      estimatedCostUsd: this.model.includes('free')
-        ? 0
-        : Math.round(((inputTokens * 0.00015 + outputTokens * 0.0006) / 1000) * 1e6) / 1e6,
-      validationStatus: 'VALID',
-    };
+    throw (
+      lastValidationError ?? new AIOutputValidationError('AI provider returned invalid output.')
+    );
   }
 
   async generateAgentTurn(request: AgentTurnRequest): Promise<AgentTurnResponse> {

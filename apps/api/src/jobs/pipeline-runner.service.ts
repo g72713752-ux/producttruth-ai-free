@@ -226,6 +226,7 @@ export class PipelineRunnerService implements OnModuleDestroy {
     if (isTerminalStatus(job.status as JobStatus)) {
       return;
     }
+    const newlyCreatedReviewIds = new Set<string>();
 
     try {
       this.transitionJob(jobId, 'VALIDATING', 10);
@@ -533,6 +534,7 @@ export class PipelineRunnerService implements OnModuleDestroy {
           );
           const persistedId = existing ? existing.id : item.id;
           if (!existing) {
+            newlyCreatedReviewIds.add(persistedId);
             state.reviews.push({
               id: persistedId,
               product_listing_id: listing.id,
@@ -578,7 +580,12 @@ export class PipelineRunnerService implements OnModuleDestroy {
       this.transitionJob(jobId, 'ANALYZING', 82);
 
       const aiProvider = this.resolveAIProvider(job.mode === 'sample');
-      const intelligence = new ProductIntelligencePipeline(aiProvider);
+      const intelligence = new ProductIntelligencePipeline(aiProvider, (progress) => {
+        this.logger.info('Analysis intelligence progress', {
+          job_id: jobId,
+          ...progress,
+        });
+      });
 
       const intelligenceInputs = acceptedNormalized.map((item) => {
         const q = qualityByPersistedId.get(item.id) ?? {
@@ -872,11 +879,49 @@ export class PipelineRunnerService implements OnModuleDestroy {
       });
 
       this.store.mutateLocalState((state) => {
+        // Remove rows created by this failed attempt so they cannot leak into a
+        // later reuse/report as unanalysed evidence. Reviews also referenced by
+        // an earlier successful analysis job are preserved via their remaining
+        // quality-check rows.
+        state.reviewQualityChecks = state.reviewQualityChecks.filter(
+          (q) => q.analysis_job_id !== jobId,
+        );
+        const referencedReviewIds = new Set(state.reviewQualityChecks.map((q) => q.review_id));
+        if (newlyCreatedReviewIds.size > 0) {
+          state.reviews = state.reviews.filter(
+            (review) => !newlyCreatedReviewIds.has(review.id) || referencedReviewIds.has(review.id),
+          );
+        }
+        const failedAnalysisIds = new Set(
+          state.reviewAnalyses.filter((a) => a.analysis_job_id === jobId).map((a) => a.id),
+        );
+        const failedTruthScoreIds = new Set(
+          state.truthScores.filter((t) => t.analysis_job_id === jobId).map((t) => t.id),
+        );
+        state.reviewAspects = state.reviewAspects.filter(
+          (ra) => !failedAnalysisIds.has(ra.review_analysis_id),
+        );
+        state.reviewAnalyses = state.reviewAnalyses.filter((a) => a.analysis_job_id !== jobId);
+        state.productAspectSummaries = state.productAspectSummaries.filter(
+          (p) => p.analysis_job_id !== jobId,
+        );
+        state.productInsights = state.productInsights.filter((i) => i.analysis_job_id !== jobId);
+        state.scoreSnapshots = state.scoreSnapshots.filter(
+          (s) => !failedTruthScoreIds.has(s.truth_score_id),
+        );
+        state.truthScores = state.truthScores.filter((t) => t.analysis_job_id !== jobId);
+        state.usageLedger = state.usageLedger.filter(
+          (u) => !(u.analysis_job_id === jobId && u.resource_type === 'ai_inference'),
+        );
+
         const j = state.analysisJobs.find((row) => row.id === jobId);
         if (j && !isTerminalStatus(j.status as JobStatus)) {
           j.status = 'FAILED';
           j.error_code = 'PIPELINE_FAILED';
           j.error_message = msg;
+          j.collected_review_count = 0;
+          j.qualified_review_count = 0;
+          j.rejected_review_count = 0;
           j.completed_at = new Date().toISOString();
         }
       });
