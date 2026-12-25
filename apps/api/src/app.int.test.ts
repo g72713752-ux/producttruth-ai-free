@@ -268,6 +268,14 @@ describe('ProductTruth AI API Integration Suite', () => {
     expect(casualGreeting.body.message.content).toMatch(/Hello! How can I help/);
     expect(casualGreeting.body.message.model_metadata.trace ?? []).toEqual([]);
 
+    const capabilityAsk = await request(http)
+      .post('/api/v1/assistant/ask')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .send({ question: 'How many product reviews can you scrape at one time?' })
+      .expect(201);
+    expect(capabilityAsk.body.message.content).toMatch(/no free-tier review cap/i);
+    expect(capabilityAsk.body.message.insufficient_evidence).toBe(false);
+
     await request(http)
       .post('/api/v1/assistant/ask')
       .set('Authorization', `Bearer ${user.accessToken}`)

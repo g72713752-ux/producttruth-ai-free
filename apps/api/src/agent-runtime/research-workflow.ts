@@ -88,6 +88,21 @@ export async function supportingRecords(
 }
 export type Progress =
   AgentStreamEvent | { type: 'progress'; label: string; conversationId: string; runId: string };
+export function isCapabilityQuestion(question: string): boolean {
+  const q = question.trim();
+  if (!q) return false;
+  const patterns = [
+    /\bhow many\s+(?:product\s+)?reviews?\b.*\b(?:can|could|do|does|are|is|you|one time|at once|limit|cap|maximum|max)\b/i,
+    /\bwhat(?:'s| is| are)\s+(?:your|the|empiric'?s?)?\s*(?:review|scraping|collection)?\s*(?:limit|cap|maximum|max|capacity|capabilities|features)\b/i,
+    /\b(?:what can you do|what do you do|what are your capabilities|what (?:products?|sources?|marketplaces?) can you)\b/i,
+    /\b(?:how do you work|how does (?:empiric|this|the agent) work|who are you|what is empiric|tell me about (?:your|empiric))\b/i,
+    /\b(?:can you|do you)\s+(?:browse|search|scrape|collect|analy[sz]e|compare|fetch)\b/i,
+    /\b(?:is there|do you have)\s+(?:a|any)?\s*(?:review\s+)?(?:limit|cap|maximum)\b/i,
+    /\b(?:review|scraping)\s+(?:limit|cap|maximum)\b/i,
+  ];
+  return patterns.some((pattern) => pattern.test(q));
+}
+
 export const active = new Map<string, { user: string; abort: AbortController; chat: string }>();
 export async function executeResearch(
   store: DataStoreService,
@@ -127,6 +142,7 @@ export async function executeResearch(
   const last = history.filter((m) => m.role === 'assistant').at(-1)?.model_metadata as
     { context?: string; productIds?: string[] } | undefined;
   const p = plan(q, last?.context ?? '', body.sourceIds);
+  const capabilityQuery = isCapabilityQuestion(q);
   const memory = q.match(/^(?:please )?(?:remember(?: that)?|save to memory:?|i prefer)\s+(.+)/i);
   const recall =
     /what (?:do you |can you )?(?:know|remember) about me|my (?:preferences|memory)|what do you remember/i.test(
@@ -137,7 +153,7 @@ export async function executeResearch(
       /^(?:find|search) (?:my )?(?:past |previous )?(?:chat|session|conversation|message)s?(?: for| about| containing)?\s+(.+)/i,
     )?.[1]
     ?.replace(/[.?!]+$/, '');
-  let direct = !!(sessionQuery || memory || recall || body.file);
+  let direct = !!(sessionQuery || memory || recall || body.file || capabilityQuery);
   const products = direct || p.useSample ? [] : await catalog(store, uid);
   let productIds =
     direct || p.useSample
@@ -324,6 +340,17 @@ export async function executeResearch(
         localAnswer = entries.length
           ? '**Saved preferences**\n\n' + entries.map((e) => '    ' + e).join('\n\n')
           : 'You have no saved preferences.';
+    } else if (capabilityQuery) {
+      const maxReviewCapacity = Math.max(
+        store.config.APIFY_MAX_REVIEWS_PER_PRODUCT,
+        store.config.BROWSER_MAX_REVIEWS_PER_PRODUCT,
+        store.config.STAGEHAND_MAX_REVIEWS_PER_PRODUCT,
+      );
+      const asksReviewCapacity =
+        /how\s+many|reviews?|limit|cap|maximum|max|scrape|collect|one\s+time|at\s+once/i.test(q);
+      localAnswer = asksReviewCapacity
+        ? `**Review collection capacity**\n\nThere is **no free-tier review cap** per product or per day. A standard analysis defaults to **20 reviews**, and you can request more (for example 50, 100, 500, or ${maxReviewCapacity.toLocaleString('en-US')}) from the Analyze page, through the API, or by asking me to analyze a product with a higher limit.\n\nThe current deployment's configured technical ceiling is **${maxReviewCapacity.toLocaleString('en-US')} reviews per product** across supported providers. Actual collection may be lower depending on how many public reviews the marketplace exposes and how long collection takes.\n\nI can also browse/search the open web for free to discover Amazon or Flipkart products without an API key or credit card.`
+        : `**EMPIRIC capabilities**\n\nI can analyze Amazon and Flipkart products from review evidence, answer product questions, compare products, discover products through free web/browser search, and retain your preferences. Live collection has **no free-tier review-count cap** (default 20; configured technical ceiling ${maxReviewCapacity.toLocaleString('en-US')} reviews per product).`;
     } else if (!direct) {
       if (!unmatched && !unsupported && p.sources.length && (p.useSample || productIds.length)) {
         const productSources = new Set(
