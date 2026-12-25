@@ -926,7 +926,8 @@ export function createLocalDomainRepositories(store: DataStoreService): DomainRe
 
     async updateQuotas(adminUserId, quotas) {
       store.mutateLocalState((s) => {
-        s.systemSettings['quotas.free_tier'] = quotas;
+        const existing = (s.systemSettings['quotas.free_tier'] ?? {}) as Record<string, unknown>;
+        s.systemSettings['quotas.free_tier'] = { ...existing, ...quotas };
         s.auditLogs.push({
           id: store.newId(),
           actor_user_id: adminUserId,

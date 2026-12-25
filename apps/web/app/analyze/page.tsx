@@ -134,17 +134,11 @@ export default function AnalyzePage() {
                 <select
                   id="analysis-mode"
                   value={mode}
-                  onChange={(e) => {
-                    const m = e.target.value as 'sample' | 'standard';
-                    setMode(m);
-                    if (m === 'standard' && reviewLimit > 20) setReviewLimit(20);
-                  }}
+                  onChange={(e) => setMode(e.target.value as 'sample' | 'standard')}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
                 >
                   <option value="sample">Sample Mode (Labeled Fixtures — No Live Browser)</option>
-                  <option value="standard">
-                    Live Collection (Apify / Browser, Quota Protected)
-                  </option>
+                  <option value="standard">Live Collection (Apify / Browser)</option>
                 </select>
               </div>
 
@@ -158,11 +152,18 @@ export default function AnalyzePage() {
                   onChange={(e) => setReviewLimit(Number(e.target.value))}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
                 >
-                  <option value={10}>10 reviews (Preliminary threshold)</option>
-                  <option value={20}>20 reviews (Free tier cap)</option>
-                  {mode !== 'standard' && <option value={22}>22 reviews (Full sample)</option>}
-                  {mode !== 'standard' && <option value={50}>50 reviews</option>}
+                  <option value={10}>10 reviews</option>
+                  <option value={20}>20 reviews</option>
+                  <option value={22}>22 reviews</option>
+                  <option value={50}>50 reviews</option>
+                  <option value={100}>100 reviews</option>
+                  <option value={200}>200 reviews</option>
+                  <option value={500}>500 reviews</option>
+                  <option value={1000}>1000 reviews</option>
                 </select>
+                <p className="text-xs text-slate-500">
+                  No free-tier review cap. Higher limits take longer to collect and analyze.
+                </p>
               </div>
             </div>
 

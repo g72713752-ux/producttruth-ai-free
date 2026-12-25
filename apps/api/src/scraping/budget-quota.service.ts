@@ -29,11 +29,26 @@ export class BudgetQuotaService {
   async getQuotaSnapshot(userId: string): Promise<QuotaSnapshot> {
     const today = new Date().toISOString().slice(0, 10);
     const inputs = await this.store.repositories.budgetQuota.getQuotaInputs(userId, today);
-    const policy = inputs.policy ?? {
-      reviewsPerProduct: this.store.config.DEFAULT_FREE_REVIEWS_PER_PRODUCT,
-      productsPerDay: this.store.config.DEFAULT_FREE_PRODUCTS_PER_DAY,
-      concurrentJobs: this.store.config.DEFAULT_FREE_CONCURRENT_JOBS,
-      dailyReviews: this.store.config.DEFAULT_FREE_DAILY_REVIEWS,
+    const storedPolicy = inputs.policy;
+    const policy: QuotaPolicy = {
+      // Review-count limits are retained only as legacy response fields; they are
+      // never enforced. Free-tier live collection has no review cap.
+      reviewsPerProduct:
+        typeof storedPolicy?.reviewsPerProduct === 'number'
+          ? storedPolicy.reviewsPerProduct
+          : this.store.config.DEFAULT_FREE_REVIEWS_PER_PRODUCT,
+      productsPerDay:
+        typeof storedPolicy?.productsPerDay === 'number'
+          ? storedPolicy.productsPerDay
+          : this.store.config.DEFAULT_FREE_PRODUCTS_PER_DAY,
+      concurrentJobs:
+        typeof storedPolicy?.concurrentJobs === 'number'
+          ? storedPolicy.concurrentJobs
+          : this.store.config.DEFAULT_FREE_CONCURRENT_JOBS,
+      dailyReviews:
+        typeof storedPolicy?.dailyReviews === 'number'
+          ? storedPolicy.dailyReviews
+          : this.store.config.DEFAULT_FREE_DAILY_REVIEWS,
     };
 
     return {
@@ -80,27 +95,13 @@ export class BudgetQuotaService {
         });
       }
 
-      if (params.requestedReviewLimit > snapshot.policy.reviewsPerProduct) {
-        throw new ForbiddenException({
-          errorCode: 'QUOTA_REVIEWS_PER_PRODUCT_EXCEEDED',
-          message: `Requested review limit (${params.requestedReviewLimit}) exceeds free tier limit (${snapshot.policy.reviewsPerProduct}).`,
-        });
-      }
+      // No free-tier review-count cap: per-product and daily review limits are not enforced.
+      void params.requestedReviewLimit;
 
       if (snapshot.usageToday.productsScrapedToday >= snapshot.policy.productsPerDay) {
         throw new ForbiddenException({
           errorCode: 'QUOTA_DAILY_PRODUCTS_EXCEEDED',
           message: `Daily product scraping limit (${snapshot.policy.productsPerDay}) reached.`,
-        });
-      }
-
-      if (
-        snapshot.usageToday.reviewsScrapedToday + params.requestedReviewLimit >
-        snapshot.policy.dailyReviews
-      ) {
-        throw new ForbiddenException({
-          errorCode: 'QUOTA_DAILY_REVIEWS_EXCEEDED',
-          message: `Daily review quota (${snapshot.policy.dailyReviews}) would be exceeded.`,
         });
       }
 

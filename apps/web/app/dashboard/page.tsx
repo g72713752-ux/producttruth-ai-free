@@ -28,7 +28,7 @@ interface DashboardData {
     created_at: string;
   }>;
   quota: {
-    policy: { productsPerDay: number; dailyReviews: number; reviewsPerProduct: number };
+    policy: { productsPerDay: number; dailyReviews?: number; reviewsPerProduct?: number };
     usageToday: {
       productsScrapedToday: number;
       reviewsScrapedToday: number;
@@ -125,8 +125,8 @@ export default function DashboardPage() {
                   {data.quota?.policy.productsPerDay ?? 2}
                 </div>
                 <div className="text-xs text-slate-500">
-                  {data.quota?.usageToday.reviewsScrapedToday ?? 0} /{' '}
-                  {data.quota?.policy.dailyReviews ?? 40} reviews today
+                  {data.quota?.usageToday.reviewsScrapedToday ?? 0} reviews collected today · no
+                  review cap
                 </div>
               </Card>
             </div>

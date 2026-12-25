@@ -160,10 +160,10 @@ export function buildProductWorkflowTools(deps: {
         },
         reviewLimit: {
           type: 'integer',
-          minimum: 10,
-          maximum: 100,
+          minimum: 1,
+          maximum: 1000,
           description:
-            'Requested review count. The tool uses the full workspace free-tier limit (default 20) so enough reviews qualify for a Trust Score; it never applies an extra smaller cap.',
+            'Requested review count (default 20). There is no free-tier review cap; the requested count is passed to the collection provider up to its configured technical maximum.',
         },
         forceRefresh: { type: 'boolean' },
       },
@@ -217,26 +217,13 @@ export function buildProductWorkflowTools(deps: {
           }),
         };
       }
-      const discoveryRequest = /\b(?:random|browse|search|find|discover|pick|continue)\b/i.test(
-        ctx.currentQuestion ?? '',
-      );
       const requestedReviewLimit =
         typeof args.reviewLimit === 'number' && Number.isFinite(args.reviewLimit)
-          ? Math.min(100, Math.max(10, Math.round(args.reviewLimit)))
+          ? Math.min(1000, Math.max(1, Math.round(args.reviewLimit)))
           : 20;
-      let reviewLimit = requestedReviewLimit;
-      try {
-        const quota = await budgetQuota.getQuotaSnapshot(ctx.userId);
-        const quotaMax = Math.max(10, quota.policy.reviewsPerProduct);
-        // Do not artificially cap discovery runs below the configured workspace limit:
-        // collecting the full limit gives enough qualified reviews for a Trust Score.
-        reviewLimit = Math.min(
-          100,
-          discoveryRequest ? quotaMax : Math.max(10, Math.min(requestedReviewLimit, quotaMax)),
-        );
-      } catch {
-        // Quota validation below remains authoritative if the snapshot is unavailable.
-      }
+      // Trust Agent has no free-tier review cap; the collection provider applies
+      // only its own configured technical maximum.
+      const reviewLimit = requestedReviewLimit;
       const forceRefresh = args.forceRefresh === true;
 
       const catalog = await authorizedCatalog(ctx.userId);

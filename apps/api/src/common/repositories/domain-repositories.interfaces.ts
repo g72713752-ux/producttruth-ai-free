@@ -108,10 +108,12 @@ export interface ProviderConfigEntry {
 }
 
 export interface QuotaPolicySettings {
-  reviewsPerProduct: number;
+  /** Legacy response field; review-count caps are not enforced. */
+  reviewsPerProduct?: number;
   productsPerDay: number;
   concurrentJobs: number;
-  dailyReviews: number;
+  /** Legacy response field; review-count caps are not enforced. */
+  dailyReviews?: number;
 }
 
 export interface IProductsRepository {

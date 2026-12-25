@@ -28,7 +28,7 @@ import { BudgetQuotaService } from '../scraping/budget-quota.service';
 export const DataLabScrapeSchema = z.object({
   url: z.string().trim().min(10).max(2048),
   mode: z.enum(['sample', 'standard']).default('sample'),
-  reviewLimit: z.number().int().min(10).max(100).default(20),
+  reviewLimit: z.number().int().min(10).default(20),
 });
 
 export const ExportDatasetSchema = z.object({

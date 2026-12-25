@@ -17,10 +17,11 @@ import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { PipelineRunnerService } from '../jobs/pipeline-runner.service';
 
 export const UpdateQuotasSchema = z.object({
-  reviewsPerProduct: z.number().int().min(10).max(200),
   productsPerDay: z.number().int().min(1).max(100),
   concurrentJobs: z.number().int().min(1).max(10),
-  dailyReviews: z.number().int().min(10).max(2000),
+  // Legacy optional fields retained for API backwards compatibility; ignored.
+  reviewsPerProduct: z.number().int().min(1).optional(),
+  dailyReviews: z.number().int().min(1).optional(),
 });
 
 export const UpdateSettingsSchema = z.object({

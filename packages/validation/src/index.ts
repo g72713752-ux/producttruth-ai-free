@@ -4,7 +4,7 @@ import { ANALYSIS_MODES, SUPPORTED_MARKETPLACES } from '@producttruth/shared-con
 export const AnalyzeProductRequestSchema = z.object({
   url: z.string().trim().min(10).max(2048),
   mode: z.enum(ANALYSIS_MODES).default('standard'),
-  reviewLimit: z.number().int().min(10).max(200).default(20),
+  reviewLimit: z.number().int().min(10).default(20),
   idempotencyKey: z.string().trim().min(8).max(128).optional(),
 });
 

@@ -87,7 +87,7 @@ export class SupabaseAdminUsersRepository
           concurrentJobs: this.config.DEFAULT_FREE_CONCURRENT_JOBS,
           dailyReviews: this.config.DEFAULT_FREE_DAILY_REVIEWS,
         },
-        description: 'Free tier daily live scraping quota limits',
+        description: 'Live scraping quotas (no review cap)',
         updated_at: new Date().toISOString(),
       });
     }
@@ -444,7 +444,7 @@ export class SupabaseAdminUsersRepository
       {
         key: 'quotas.free_tier',
         value_json: quotas as unknown as Json,
-        description: 'Free tier daily live scraping quota limits',
+        description: 'Live scraping quotas (no review cap)',
         updated_by: adminUserId,
         updated_at: new Date().toISOString(),
       },

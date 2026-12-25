@@ -267,10 +267,11 @@ export class ApifyActorsScrapingProvider implements ScrapingProvider {
   buildRunPayload(input: ScrapingInput): Record<string, unknown> {
     if (input.marketplace === 'flipkart') {
       const proxyUrl = this.flipkartProxyUrl;
+      const pagesForRequested = Math.ceil(input.maxReviews / 10);
       return {
         startUrl: input.canonicalUrl,
         results_wanted: input.maxReviews,
-        max_pages: this.maxPagesPerRun,
+        max_pages: Math.min(200, Math.max(this.maxPagesPerRun, pagesForRequested)),
         ...(proxyUrl ? { proxyConfiguration: { proxyUrl } } : {}),
       };
     }

@@ -291,8 +291,8 @@ describe('ProductTruth AI API Integration Suite', () => {
       role: 'admin',
     });
 
-    // Reject exceeding free review limit (default 20)
-    await request(http)
+    // Free-tier live scraping has no review-count cap
+    const overOldCap = await request(http)
       .post('/api/v1/data-lab/scrape')
       .set('Authorization', `Bearer ${user1.accessToken}`)
       .send({
@@ -300,7 +300,8 @@ describe('ProductTruth AI API Integration Suite', () => {
         mode: 'standard',
         reviewLimit: 35,
       })
-      .expect(403);
+      .expect(201);
+    expect(overOldCap.body.jobId).toBeTruthy();
 
     // Export sample dataset as CSV and enforce owner-only download
     const datasetsRes = await request(http)

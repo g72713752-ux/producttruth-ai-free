@@ -60,10 +60,8 @@ export function AdminWorkspace({ activeSection }: { activeSection: AdminSection 
   const [health, setHealth] = useState<Record<string, unknown> | null>(null);
   const [killReason, setKillReason] = useState('Maintenance pause');
   const [quotaForm, setQuotaForm] = useState({
-    reviewsPerProduct: 20,
     productsPerDay: 2,
     concurrentJobs: 1,
-    dailyReviews: 40,
   });
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -120,7 +118,7 @@ export function AdminWorkspace({ activeSection }: { activeSection: AdminSection 
         method: 'PATCH',
         body: JSON.stringify(quotaForm),
       });
-      setNotice('Free-tier quotas updated.');
+      setNotice('Live scraping quotas updated.');
       setError(null);
       await refresh();
     } catch (err) {
@@ -251,18 +249,12 @@ export function AdminWorkspace({ activeSection }: { activeSection: AdminSection 
 
         {activeSection === 'quotas' && (
           <Card className="space-y-4">
-            <h2 className="text-base font-semibold">Configure Free-Tier Scraping Quotas</h2>
-            <form onSubmit={handleSaveQuotas} className="grid gap-3 sm:grid-cols-4">
-              <div>
-                <label className="text-xs">Reviews / Product</label>
-                <Input
-                  type="number"
-                  value={quotaForm.reviewsPerProduct}
-                  onChange={(e) =>
-                    setQuotaForm((q) => ({ ...q, reviewsPerProduct: Number(e.target.value) }))
-                  }
-                />
-              </div>
+            <h2 className="text-base font-semibold">Configure Live Scraping Quotas</h2>
+            <p className="text-xs text-slate-500">
+              Free-tier live collection has no per-product or daily review cap. Configure product
+              and concurrency limits only.
+            </p>
+            <form onSubmit={handleSaveQuotas} className="grid gap-3 sm:grid-cols-3">
               <div>
                 <label className="text-xs">Products / Day</label>
                 <Input
@@ -283,17 +275,9 @@ export function AdminWorkspace({ activeSection }: { activeSection: AdminSection 
                   }
                 />
               </div>
-              <div>
-                <label className="text-xs">Daily Reviews Cap</label>
-                <Input
-                  type="number"
-                  value={quotaForm.dailyReviews}
-                  onChange={(e) =>
-                    setQuotaForm((q) => ({ ...q, dailyReviews: Number(e.target.value) }))
-                  }
-                />
+              <div className="flex items-end">
+                <Button type="submit">Update Quotas</Button>
               </div>
-              <Button type="submit">Update Quotas</Button>
             </form>
           </Card>
         )}
