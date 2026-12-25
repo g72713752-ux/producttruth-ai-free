@@ -360,6 +360,7 @@ export class SupabaseCatalogRepository implements IProductsRepository, IComparis
       truthScore: TruthScoreRow | null;
       aspects: ProductAspectSummaryRow[];
       weaknesses: ProductInsightRow[];
+      strengths: ProductInsightRow[];
     }> = [];
 
     for (const pid of productIds) {
@@ -378,8 +379,9 @@ export class SupabaseCatalogRepository implements IProductsRepository, IComparis
 
       let aspects: ProductAspectSummaryRow[] = [];
       let weaknesses: ProductInsightRow[] = [];
+      let strengths: ProductInsightRow[] = [];
       if (truthScore) {
-        const [aspRes, weakRes] = await Promise.all([
+        const [aspRes, insightRes] = await Promise.all([
           this.client
             .from('product_aspect_summaries')
             .select('*')
@@ -390,12 +392,14 @@ export class SupabaseCatalogRepository implements IProductsRepository, IComparis
             .select('*')
             .eq('product_id', pid)
             .eq('analysis_job_id', truthScore.analysis_job_id)
-            .eq('insight_type', 'WEAKNESS'),
+            .in('insight_type', ['WEAKNESS', 'STRENGTH']),
         ]);
         assertNoDbError('product_aspect_summaries', 'select_compare', aspRes.error);
-        assertNoDbError('product_insights', 'select_compare', weakRes.error);
+        assertNoDbError('product_insights', 'select_compare', insightRes.error);
         aspects = (aspRes.data ?? []) as ProductAspectSummaryRow[];
-        weaknesses = (weakRes.data ?? []) as ProductInsightRow[];
+        const insights = (insightRes.data ?? []) as ProductInsightRow[];
+        weaknesses = insights.filter((insight) => insight.insight_type === 'WEAKNESS');
+        strengths = insights.filter((insight) => insight.insight_type === 'STRENGTH');
       }
 
       entries.push({
@@ -404,6 +408,7 @@ export class SupabaseCatalogRepository implements IProductsRepository, IComparis
         truthScore,
         aspects,
         weaknesses,
+        strengths,
       });
     }
 

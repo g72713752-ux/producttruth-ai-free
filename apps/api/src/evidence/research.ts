@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { z } from 'zod';
-import type { EvidenceReviewRecord as RecordRow } from './evidence.types';
+import { MAX_EVIDENCE_REVIEWS, type EvidenceReviewRecord as RecordRow } from './evidence.types';
 import { extractResearchKeywords } from './evidence.service';
 import type { Marketplace } from '@producttruth/shared-contracts';
 
@@ -129,7 +129,7 @@ export function validateRecords(rows: RecordRow[], p: Plan) {
     ids.add(r.reviewId);
     return true;
   });
-  if (valid.length <= 48) return valid;
+  if (valid.length <= MAX_EVIDENCE_REVIEWS) return valid;
   const groups = new Map<string, RecordRow[]>();
   for (const row of valid) {
     const key = row.productId + ':' + row.sourceId;
@@ -137,10 +137,18 @@ export function validateRecords(rows: RecordRow[], p: Plan) {
     bucket.push(row);
     groups.set(key, bucket);
   }
+  for (const group of groups.values()) {
+    group.sort(
+      (a, b) =>
+        b.overlap - a.overlap ||
+        (b.qualityScore ?? 0) - (a.qualityScore ?? 0) ||
+        b.snippet.length - a.snippet.length,
+    );
+  }
   const balanced: RecordRow[] = [];
-  for (let i = 0; balanced.length < 48; i++)
+  for (let i = 0; balanced.length < MAX_EVIDENCE_REVIEWS; i++)
     for (const group of groups.values())
-      if (group[i] && balanced.length < 48) balanced.push(group[i]!);
+      if (group[i] && balanced.length < MAX_EVIDENCE_REVIEWS) balanced.push(group[i]!);
   return balanced;
 }
 const clean = (s: string) => s.replace(/[\u005B*`<>_#|\\]/g, '').replace(/\s+/g, ' ');

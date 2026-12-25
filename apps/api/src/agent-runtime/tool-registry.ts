@@ -128,9 +128,10 @@ export class ToolRegistry {
         typeof res.summary !== 'string'
       )
         throw Error('Malformed tool response');
+      const maxOutputChars = tool.maxOutputChars ?? MAX_TOOL_OUTPUT_CHARS;
       const boundedOutput =
-        res.output.length > MAX_TOOL_OUTPUT_CHARS
-          ? `${res.output.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n...[truncated]`
+        res.output.length > maxOutputChars
+          ? `${res.output.slice(0, maxOutputChars)}\n...[truncated]`
           : res.output;
       return {
         success: res.success,

@@ -14,6 +14,7 @@ import type {
   RecordLiveUsageParams,
 } from '@producttruth/worker/pipeline';
 import type { DataStoreService } from '../data-store.service';
+import type { EvidenceQualityClassification } from '../../evidence/evidence.types';
 import type {
   DomainRepositories,
   IAdminRepository,
@@ -450,15 +451,14 @@ export function createLocalDomainRepositories(store: DataStoreService): DomainRe
               (a) => a.product_id === pid && a.analysis_job_id === truthScore.analysis_job_id,
             )
           : [];
-        const weaknesses = truthScore
+        const jobInsights = truthScore
           ? state.productInsights.filter(
-              (i) =>
-                i.product_id === pid &&
-                i.analysis_job_id === truthScore.analysis_job_id &&
-                i.insight_type === 'WEAKNESS',
+              (i) => i.product_id === pid && i.analysis_job_id === truthScore.analysis_job_id,
             )
           : [];
-        entries.push({ product, listings, truthScore, aspects, weaknesses });
+        const weaknesses = jobInsights.filter((i) => i.insight_type === 'WEAKNESS');
+        const strengths = jobInsights.filter((i) => i.insight_type === 'STRENGTH');
+        entries.push({ product, listings, truthScore, aspects, weaknesses, strengths });
       }
       return { missingProductId: null, entries };
     },
@@ -566,6 +566,23 @@ export function createLocalDomainRepositories(store: DataStoreService): DomainRe
           .filter((product) => productIds.includes(product.id))
           .map((product) => [product.id, product]),
       );
+      const latestScoreByProduct = new Map<string, (typeof state.truthScores)[number]>();
+      for (const score of state.truthScores) {
+        if (!productIds.includes(score.product_id)) continue;
+        const latest = latestScoreByProduct.get(score.product_id);
+        if (!latest || score.calculated_at > latest.calculated_at) {
+          latestScoreByProduct.set(score.product_id, score);
+        }
+      }
+      const latestJobIds = new Set(
+        Array.from(latestScoreByProduct.values()).map((score) => score.analysis_job_id),
+      );
+      const qualityByReviewId = new Map<string, ReviewQualityCheckRow>();
+      for (const check of state.reviewQualityChecks) {
+        if (latestJobIds.has(check.analysis_job_id) && !qualityByReviewId.has(check.review_id)) {
+          qualityByReviewId.set(check.review_id, check);
+        }
+      }
 
       return state.reviews
         .flatMap((review) => {
@@ -578,6 +595,7 @@ export function createLocalDomainRepositories(store: DataStoreService): DomainRe
             ? 1
             : safeKeywords.filter((keyword) => lower.includes(keyword)).length;
           if (overlap === 0) return [];
+          const quality = qualityByReviewId.get(review.id);
           return [
             {
               reviewId: review.id,
@@ -593,11 +611,15 @@ export function createLocalDomainRepositories(store: DataStoreService): DomainRe
               sourceUrl: review.source_url,
               originalId: review.source_review_id,
               collectedAt: review.scraped_at,
+              qualityClassification:
+                (quality?.classification as EvidenceQualityClassification | undefined) ?? null,
+              qualityScore:
+                quality?.quality_score !== undefined ? Number(quality.quality_score) : null,
             },
           ];
         })
         .sort((a, b) => b.overlap - a.overlap)
-        .slice(0, 64);
+        .slice(0, 500);
     },
 
     async countReviewsForSource(productIds, sourceId) {

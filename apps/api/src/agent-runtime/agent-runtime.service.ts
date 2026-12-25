@@ -908,6 +908,7 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
           wrapUntrustedReviewPayload({
             truthScores: params.truthScores,
             aspectStats: params.aspectStats,
+            evidenceCoverage: params.evidenceCoverage ?? [],
             evidenceReviews: params.candidateReviews,
           }),
         ].join('\n\n');

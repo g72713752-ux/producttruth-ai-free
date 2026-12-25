@@ -1,7 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { SUPPORTED_MARKETPLACES, type Marketplace } from '@producttruth/shared-contracts';
 import { DataStoreService } from '../common/data-store.service';
-import type { EvidenceConnector, EvidenceSourceAvailability } from './evidence.types';
+import {
+  MAX_EVIDENCE_REVIEWS,
+  type EvidenceConnector,
+  type EvidenceCoverage,
+  type EvidenceReviewRecord,
+  type EvidenceSourceAvailability,
+} from './evidence.types';
 
 const SOURCE_CATALOG: EvidenceSourceAvailability[] = [
   { id: 'amazon', label: 'Amazon', status: 'available', implemented: true, reviewsAvailable: 0 },
@@ -64,6 +70,28 @@ export function extractResearchKeywords(question: string): string[] {
       .match(/[\p{L}\p{N}]+/gu)
       ?.filter((word) => word.length >= 2 && !STOP_WORDS.has(word)) ?? [];
   return Array.from(new Set(words)).slice(0, 12);
+}
+
+function isClassified(review: EvidenceReviewRecord): boolean {
+  return review.qualityClassification !== undefined && review.qualityClassification !== null;
+}
+
+/**
+ * Keep evidence aligned with the scoring cohort: when quality checks are
+ * available, only QUALIFIED reviews (the same records used by the Truth Score)
+ * are eligible for grounding/citations. Unclassified legacy/mock rows remain
+ * compatible.
+ */
+function scoringAlignedReviews(reviews: EvidenceReviewRecord[]): EvidenceReviewRecord[] {
+  const classified = reviews.filter(isClassified);
+  if (classified.length === 0) return reviews;
+  return classified.filter((review) => review.qualityClassification === 'QUALIFIED');
+}
+
+function substantiveScore(review: EvidenceReviewRecord): number {
+  const quality = Number.isFinite(review.qualityScore) ? (review.qualityScore as number) : 0;
+  const textDetail = Math.min(30, Math.floor((review.snippet?.length ?? 0) / 40));
+  return review.overlap * 100 + quality + textDetail;
 }
 
 class MarketplaceReviewConnector implements EvidenceConnector {
@@ -140,28 +168,60 @@ export class EvidenceService {
       this.store.repositories.assistant.getGroundingContext(params.productIds),
     ]);
 
+    const limit = Math.max(1, Math.min(MAX_EVIDENCE_REVIEWS, Math.floor(params.limit ?? 8)));
     const rankedReviewGroups = reviewGroups.map((reviews) =>
-      [...reviews].sort((a, b) => b.overlap - a.overlap),
+      scoringAlignedReviews(reviews).sort((a, b) => substantiveScore(b) - substantiveScore(a)),
     );
-    const candidateReviews = [];
-    for (let rank = 0; candidateReviews.length < (params.limit ?? 8); rank++) {
+    const candidateReviews: EvidenceReviewRecord[] = [];
+    for (let rank = 0; candidateReviews.length < limit; rank++) {
       let foundAtRank = false;
       for (const group of rankedReviewGroups) {
         const review = group[rank];
         if (review) {
-          candidateReviews.push(review);
+          candidateReviews.push({ ...review, snippet: review.snippet.slice(0, 800) });
           foundAtRank = true;
+          if (candidateReviews.length >= limit) break;
         }
       }
       if (!foundAtRank) break;
     }
 
+    const productRepo = this.store.repositories.products;
+    const reports = productRepo
+      ? (
+          await Promise.all(
+            params.productIds.map((productId) =>
+              productRepo.getProductReport(productId).catch(() => null),
+            ),
+          )
+        ).filter((report): report is NonNullable<typeof report> => Boolean(report))
+      : [];
+    const reviewVolume: EvidenceCoverage[] = reports.map((report) => {
+      const evidenceSampleSize = candidateReviews.filter(
+        (review) => review.productId === report.product.id,
+      ).length;
+      return {
+        productId: report.product.id,
+        productName: report.product.name,
+        collected: report.reviewVolume.collected,
+        stored: report.reviewVolume.totalStored,
+        qualified: report.reviewVolume.qualified,
+        rejected: report.reviewVolume.rejected,
+        evidenceSampleSize,
+        evidenceSelection:
+          evidenceSampleSize >= report.reviewVolume.qualified
+            ? 'all_qualified'
+            : 'substantive_qualified_sample',
+      };
+    });
+
     return {
-      candidateReviews: candidateReviews.sort((a, b) => b.overlap - a.overlap),
+      candidateReviews: candidateReviews.sort((a, b) => substantiveScore(b) - substantiveScore(a)),
       sourceIds: connectors.map((connector) => connector.sourceId),
       sourceSelection,
-      aspectStats: params.sourceIds?.length === 1 ? [] : grounding.aspectStats,
-      truthScores: params.sourceIds?.length === 1 ? [] : grounding.truthScores,
+      aspectStats: grounding.aspectStats,
+      truthScores: grounding.truthScores,
+      reviewVolume,
     };
   }
 }

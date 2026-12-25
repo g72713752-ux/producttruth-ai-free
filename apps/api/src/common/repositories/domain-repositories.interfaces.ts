@@ -184,6 +184,7 @@ export interface IComparisonRepository {
           truthScore: TruthScoreRow | null;
           aspects: ProductAspectSummaryRow[];
           weaknesses: ProductInsightRow[];
+          strengths: ProductInsightRow[];
         }>;
       }
   >;

@@ -6,7 +6,7 @@ import type { ComparisonWorkflowService } from '../comparison/comparison-workflo
 import type { DataStoreService } from '../common/data-store.service';
 import type { ProductListItem } from '../common/repositories/domain-repositories.interfaces';
 import type { EvidenceService } from '../evidence/evidence.service';
-import type { EvidenceReviewRecord } from '../evidence/evidence.types';
+import { MAX_EVIDENCE_REVIEWS, type EvidenceReviewRecord } from '../evidence/evidence.types';
 import type { PipelineRunnerService } from '../jobs/pipeline-runner.service';
 import type { BudgetQuotaService } from '../scraping/budget-quota.service';
 import type { RegisteredAgentTool } from './agent.types';
@@ -35,6 +35,8 @@ function compactReview(review: EvidenceReviewRecord) {
     sourceUrl: review.sourceUrl,
     originalId: review.originalId ?? null,
     collectedAt: review.collectedAt ?? null,
+    qualityClassification: review.qualityClassification ?? null,
+    qualityScore: review.qualityScore ?? null,
   };
 }
 
@@ -170,6 +172,7 @@ export function buildProductWorkflowTools(deps: {
       additionalProperties: false,
     },
     timeoutMs: Math.max(20_000, Math.min(agentTimeoutMs - 5_000, 1_800_000)),
+    maxOutputChars: 80_000,
     authorize: (ctx) => Boolean(ctx.userId),
     execute: async (args, ctx) => {
       const url = typeof args.url === 'string' ? args.url.trim() : '';
@@ -262,7 +265,7 @@ export function buildProductWorkflowTools(deps: {
             productIds: [existing.id],
             question: '',
             broad: true,
-            limit: 48,
+            limit: MAX_EVIDENCE_REVIEWS,
           });
           return {
             success: true,
@@ -285,6 +288,7 @@ export function buildProductWorkflowTools(deps: {
                   aspectSummaries: report.aspectSummaries,
                   insights: report.insights,
                 },
+                evidenceCoverage: retrieved.reviewVolume,
                 reviews: retrieved.candidateReviews.map(compactReview),
               },
               true,
@@ -393,11 +397,11 @@ export function buildProductWorkflowTools(deps: {
         productIds: [productId],
         question: '',
         broad: true,
-        limit: 48,
+        limit: MAX_EVIDENCE_REVIEWS,
       });
       return {
         success: true,
-        summary: `Analyzed ${report.product.name} (${job.status}) with ${retrieved.candidateReviews.length} evidence record(s)`,
+        summary: `Analyzed ${report.product.name} (${job.status}) with ${retrieved.candidateReviews.length} qualified evidence record(s)`,
         output: outputJson(
           {
             success: true,
@@ -416,6 +420,7 @@ export function buildProductWorkflowTools(deps: {
               aspectSummaries: report.aspectSummaries,
               insights: report.insights,
             },
+            evidenceCoverage: retrieved.reviewVolume,
             reviews: retrieved.candidateReviews.map(compactReview),
           },
           true,
@@ -451,11 +456,12 @@ export function buildProductWorkflowTools(deps: {
           items: { type: 'string', enum: ['amazon', 'flipkart'] },
           maxItems: 2,
         },
-        limit: { type: 'integer', minimum: 1, maximum: 48 },
+        limit: { type: 'integer', minimum: 1, maximum: MAX_EVIDENCE_REVIEWS },
       },
       additionalProperties: false,
     },
     timeoutMs: 20_000,
+    maxOutputChars: 80_000,
     authorize: (ctx) => Boolean(ctx.userId),
     execute: async (args, ctx) => {
       const catalog = await authorizedCatalog(ctx.userId);
@@ -513,8 +519,8 @@ export function buildProductWorkflowTools(deps: {
           : [];
       const limit =
         typeof args.limit === 'number' && Number.isFinite(args.limit)
-          ? Math.min(48, Math.max(1, Math.round(args.limit)))
-          : 24;
+          ? Math.min(MAX_EVIDENCE_REVIEWS, Math.max(1, Math.round(args.limit)))
+          : MAX_EVIDENCE_REVIEWS;
       try {
         const retrieved = await evidence.retrieve({
           productIds: matched,
@@ -533,6 +539,7 @@ export function buildProductWorkflowTools(deps: {
               unmatched,
               truthScores: retrieved.truthScores,
               aspectStats: retrieved.aspectStats,
+              evidenceCoverage: retrieved.reviewVolume,
               sourceIds: retrieved.sourceIds,
               sourceSelection: retrieved.sourceSelection,
               reviews: retrieved.candidateReviews.map(compactReview),
@@ -576,6 +583,7 @@ export function buildProductWorkflowTools(deps: {
       additionalProperties: false,
     },
     timeoutMs: 30_000,
+    maxOutputChars: 80_000,
     authorize: (ctx) => Boolean(ctx.userId),
     execute: async (args, ctx) => {
       const catalog = await authorizedCatalog(ctx.userId);

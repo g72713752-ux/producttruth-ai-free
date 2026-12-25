@@ -141,7 +141,7 @@ export class OpenAICompatibleAIProvider implements AIProvider {
     ) {
       let response: Response | null = null;
       let lastError: unknown;
-      const maxAttempts = 5;
+      const maxAttempts = 6;
       for (let attempt = 0; attempt < maxAttempts; attempt++) {
         try {
           response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
@@ -168,7 +168,7 @@ export class OpenAICompatibleAIProvider implements AIProvider {
         const waitMs =
           Number.isFinite(retryAfter) && retryAfter > 0
             ? Math.min(retryAfter * 1000, 30_000)
-            : Math.min(2000 * 2 ** attempt, 15_000);
+            : Math.min(5000 * 2 ** attempt, 45_000);
         await new Promise((resolve) => setTimeout(resolve, waitMs));
       }
 

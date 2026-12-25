@@ -523,6 +523,12 @@ export class PipelineRunnerService implements OnModuleDestroy {
       const seenQualityReviewIds = new Set<string>();
 
       this.store.mutateLocalState((state) => {
+        // Retry idempotency: replace any prior quality checks for this job, then
+        // persist the current batch. These rows must remain after scoring so
+        // evidence retrieval and the report use the same qualified cohort.
+        state.reviewQualityChecks = state.reviewQualityChecks.filter(
+          (q) => q.analysis_job_id !== jobId,
+        );
         // Persist accepted reviews idempotently (upsert by source_review_id or content_hash)
         for (const item of acceptedNormalized) {
           const originalId = item.id;
@@ -635,9 +641,6 @@ export class PipelineRunnerService implements OnModuleDestroy {
         const oldTruthScoreIds = new Set(
           state.truthScores.filter((t) => t.analysis_job_id === jobId).map((t) => t.id),
         );
-        state.reviewQualityChecks = state.reviewQualityChecks.filter(
-          (q) => q.analysis_job_id !== jobId,
-        );
         state.reviewAspects = state.reviewAspects.filter(
           (ra) => !oldAnalysisIds.has(ra.review_analysis_id),
         );
@@ -732,6 +735,13 @@ export class PipelineRunnerService implements OnModuleDestroy {
       this.transitionJob(jobId, 'SCORING', 92);
 
       const sentimentMap = new Map(sentiments.map((s) => [s.reviewId, s]));
+      const aspectMentionCountByReview = new Map<string, number>();
+      for (const asp of reviewAspects) {
+        aspectMentionCountByReview.set(
+          asp.reviewId,
+          (aspectMentionCountByReview.get(asp.reviewId) ?? 0) + 1,
+        );
+      }
       const scoringReviews: ScoringReviewInput[] = acceptedNormalized.map((item) => {
         const quality = qualityByPersistedId.get(item.id) ?? {
           classification: 'QUALIFIED' as const,
@@ -747,6 +757,10 @@ export class PipelineRunnerService implements OnModuleDestroy {
           hasProvenance: Boolean(item.review.rawPayloadReference),
           qualityClassification: quality.classification,
           qualityScore: quality.qualityScore,
+          textWordCount: `${item.review.title ?? ''} ${item.review.text ?? ''}`
+            .split(/\s+/)
+            .filter(Boolean).length,
+          aspectMentionCount: aspectMentionCountByReview.get(item.id) ?? 0,
           sentiment: sent
             ? {
                 label: sent.sentimentLabel,

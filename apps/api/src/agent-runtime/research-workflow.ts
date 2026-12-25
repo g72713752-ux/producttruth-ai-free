@@ -6,6 +6,7 @@ import type { AuthUserContext } from '../common/data-store.types';
 import type { AgentRuntimeService } from './agent-runtime.service';
 import { EvidenceService } from '../evidence/evidence.service';
 import { plan, sample, report, validateRecords } from '../evidence/research';
+import { MAX_EVIDENCE_REVIEWS, type EvidenceCoverage } from '../evidence/evidence.types';
 import type { AgentStreamEvent, RunAgentTurnParams } from './agent.types';
 import { journal } from './journal';
 import type { Marketplace } from '@producttruth/shared-contracts';
@@ -81,6 +82,7 @@ export async function supportingRecords(
         question: '',
         broad: true,
         productIds: [productId],
+        limit: MAX_EVIDENCE_REVIEWS,
       });
       return { productId, records: validateRecords(candidateReviews, p) };
     }),
@@ -285,6 +287,7 @@ export async function executeResearch(
       truthScores: [],
       aspectStats: [],
     };
+    let evidenceCoverage: EvidenceCoverage[] = [];
     if (sessionQuery) {
       await step('TOOL_EXECUTION', 'Searching your previous conversations');
       const matches = await tools.call('session_search', uid, { query: sessionQuery }, () =>
@@ -382,7 +385,7 @@ export async function executeResearch(
                   sourceIds: [source],
                   productIds,
                   broad: broad || !!p.topic.length,
-                  limit: 48,
+                  limit: MAX_EVIDENCE_REVIEWS,
                 });
                 return data.candidateReviews.filter(
                   (r) => r.sourceId === source && productIds.includes(r.productId),
@@ -403,6 +406,34 @@ export async function executeResearch(
           `Checking ${rows.length} records for relevance and duplicates`,
         );
         rows = validateRecords(rows, p);
+        if (!p.useSample && productIds.length) {
+          const [grounding, reports] = await Promise.all([
+            store.repositories.assistant.getGroundingContext(productIds),
+            Promise.all(productIds.map((id) => store.repositories.products.getProductReport(id))),
+          ]);
+          stats.truthScores = grounding.truthScores;
+          stats.aspectStats = grounding.aspectStats;
+          evidenceCoverage = reports
+            .filter((report): report is NonNullable<typeof report> => Boolean(report))
+            .map((report) => {
+              const evidenceSampleSize = rows.filter(
+                (row) => row.productId === report.product.id,
+              ).length;
+              return {
+                productId: report.product.id,
+                productName: report.product.name,
+                collected: report.reviewVolume.collected,
+                stored: report.reviewVolume.totalStored,
+                qualified: report.reviewVolume.qualified,
+                rejected: report.reviewVolume.rejected,
+                evidenceSampleSize,
+                evidenceSelection:
+                  evidenceSampleSize >= report.reviewVolume.qualified
+                    ? 'all_qualified'
+                    : 'substantive_qualified_sample',
+              };
+            });
+        }
         await step('EVIDENCE_VALIDATION', `Validated ${rows.length} supporting records`);
       }
       if (rows.length && provider().providerId === 'mock')
@@ -422,6 +453,7 @@ export async function executeResearch(
       sourceIds: p.sources,
       sourceSelection: body.sourceIds?.length ? 'selected' : 'automatic',
       ...stats,
+      evidenceCoverage,
       candidateReviews: rows,
       aiProvider: provider(),
       localAnswer,

@@ -2,6 +2,12 @@ import type { Marketplace } from '@producttruth/shared-contracts';
 
 export type EvidenceSourceId = Marketplace | 'reddit' | 'linkedin';
 
+/** Maximum qualified review records returned in one grounding/evidence payload. */
+export const MAX_EVIDENCE_REVIEWS = 200;
+
+export type EvidenceQualityClassification =
+  'QUALIFIED' | 'LOW_INFORMATION' | 'DUPLICATE' | 'INVALID' | 'SUSPICIOUS_PATTERN' | 'UNCERTAIN';
+
 export interface EvidenceReviewRecord {
   reviewId: string;
   originalId?: string | null;
@@ -16,6 +22,19 @@ export interface EvidenceReviewRecord {
   isSample: boolean;
   verifiedPurchase: boolean | null;
   sourceUrl: string | null;
+  qualityClassification?: EvidenceQualityClassification | null;
+  qualityScore?: number | null;
+}
+
+export interface EvidenceCoverage {
+  productId: string;
+  productName: string;
+  collected: number;
+  stored: number;
+  qualified: number;
+  rejected: number;
+  evidenceSampleSize: number;
+  evidenceSelection: 'all_qualified' | 'substantive_qualified_sample';
 }
 
 export interface EvidenceConnector {

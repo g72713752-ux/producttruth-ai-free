@@ -21,6 +21,10 @@ export interface ScoringReviewInput {
   hasProvenance: boolean;
   qualityClassification: ReviewQualityClassification;
   qualityScore: number; // 0..100
+  /** Word count of title + review body; used to down-weight generic short bursts. */
+  textWordCount?: number;
+  /** Number of aspect mentions extracted from this review. */
+  aspectMentionCount?: number;
   sentiment?: {
     label: SentimentLabel;
     positiveProb: number;
@@ -109,9 +113,40 @@ function computeReviewExperienceScore(review: ScoringReviewInput): number | null
   return null;
 }
 
-function computeBayesianSmoothedAverage(values: number[], priorMean = 50, priorWeight = 5): number {
-  const sum = values.reduce((acc, v) => acc + v, 0);
-  return clamp(0, 100, (sum + priorWeight * priorMean) / (values.length + priorWeight));
+interface WeightedValue {
+  value: number;
+  weight: number;
+}
+
+/**
+ * Detailed, aspect-rich reviews carry more evidentiary weight than short
+ * generic bursts such as "Super! Valo" or "Nice good product". The weight is
+ * deterministic and does not depend on model output.
+ */
+export function computeReviewEvidenceWeight(
+  review: Pick<ScoringReviewInput, 'hasText' | 'textWordCount' | 'aspectMentionCount'>,
+): number {
+  const words = review.textWordCount ?? (review.hasText ? 12 : 0);
+  let detailWeight: number;
+  if (words <= 3) detailWeight = 0.25;
+  else if (words <= 5) detailWeight = 0.35;
+  else if (words <= 10) detailWeight = 0.65;
+  else if (words <= 20) detailWeight = 0.9;
+  else if (words <= 40) detailWeight = 1;
+  else detailWeight = 1.15;
+  const aspectCount = Math.max(0, review.aspectMentionCount ?? 0);
+  const aspectBoost = 1 + Math.min(0.45, aspectCount * 0.15);
+  return Math.round(detailWeight * aspectBoost * 1000) / 1000;
+}
+
+function computeWeightedBayesianSmoothedAverage(
+  values: WeightedValue[],
+  priorMean = 50,
+  priorWeight = 5,
+): number {
+  const totalWeight = values.reduce((acc, item) => acc + item.weight, 0);
+  const sum = values.reduce((acc, item) => acc + item.value * item.weight, 0);
+  return clamp(0, 100, (sum + priorWeight * priorMean) / (totalWeight + priorWeight));
 }
 
 function computeAspectSatisfaction(aspects: ScoringAspectInput[]): number | null {
@@ -140,12 +175,15 @@ function computeAspectSatisfaction(aspects: ScoringAspectInput[]): number | null
   return round2(clamp(0, 100, weightedSum / totalSupportWeight));
 }
 
-function computeExperienceConsistency(scores: number[]): number | null {
+function computeExperienceConsistency(scores: WeightedValue[]): number | null {
   if (scores.length < 2) {
     return null;
   }
-  const mean = scores.reduce((a, b) => a + b, 0) / scores.length;
-  const variance = scores.reduce((acc, val) => acc + (val - mean) ** 2, 0) / scores.length;
+  const totalWeight = scores.reduce((acc, item) => acc + item.weight, 0);
+  if (totalWeight <= 0) return null;
+  const mean = scores.reduce((acc, item) => acc + item.value * item.weight, 0) / totalWeight;
+  const variance =
+    scores.reduce((acc, item) => acc + item.weight * (item.value - mean) ** 2, 0) / totalWeight;
   const stdDev = Math.sqrt(variance);
   // Maximum theoretical stdDev on [0, 100] is 50
   return round2(clamp(0, 100, 100 * (1 - stdDev / 50)));
@@ -162,24 +200,27 @@ export function calculateTruthScore(input: TruthScoreInput): TruthScoreResult {
   const qualifiedReviews = input.reviews.filter((r) => r.qualityClassification === 'QUALIFIED');
   const qualifiedCount = qualifiedReviews.length;
 
-  const experienceScores: number[] = [];
-  const recentExperienceScores: number[] = [];
+  const experienceScores: WeightedValue[] = [];
+  const recentExperienceScores: WeightedValue[] = [];
 
   for (const review of qualifiedReviews) {
     const exp = computeReviewExperienceScore(review);
     if (exp !== null) {
-      experienceScores.push(exp);
+      const weight = computeReviewEvidenceWeight(review);
+      experienceScores.push({ value: exp, weight });
       if (review.reviewDate) {
         const dt = Date.parse(review.reviewDate);
         if (!Number.isNaN(dt) && dt >= windowStartMs && dt <= refMs) {
-          recentExperienceScores.push(exp);
+          recentExperienceScores.push({ value: exp, weight });
         }
       }
     }
   }
 
   const customerExperience =
-    experienceScores.length > 0 ? round2(computeBayesianSmoothedAverage(experienceScores)) : null;
+    experienceScores.length > 0
+      ? round2(computeWeightedBayesianSmoothedAverage(experienceScores))
+      : null;
 
   const aspectSatisfaction = computeAspectSatisfaction(input.aspects);
 
@@ -188,7 +229,7 @@ export function calculateTruthScore(input: TruthScoreInput): TruthScoreResult {
   // Require at least 5 recent qualified reviews before publishing recentExperience
   const recentExperience =
     recentExperienceScores.length >= 5
-      ? round2(computeBayesianSmoothedAverage(recentExperienceScores, 50, 3))
+      ? round2(computeWeightedBayesianSmoothedAverage(recentExperienceScores, 50, 3))
       : null;
 
   const nonInvalidReviews = input.reviews.filter((r) => r.qualityClassification !== 'INVALID');

@@ -7,7 +7,7 @@ import type {
 } from '@producttruth/database-types';
 import type { Marketplace } from '@producttruth/shared-contracts';
 import type { MemoryManager } from '@producttruth/hermes-memory';
-import type { EvidenceReviewRecord } from '../evidence/evidence.types';
+import type { EvidenceCoverage, EvidenceReviewRecord } from '../evidence/evidence.types';
 
 export type VerifiedCitation = Omit<EvidenceReviewRecord, 'overlap'>;
 
@@ -88,6 +88,7 @@ export interface RegisteredAgentTool {
   description: string;
   parameters: Record<string, unknown>;
   timeoutMs?: number;
+  maxOutputChars?: number;
   authorize?: (ctx: ToolExecutionContext) => boolean | { allowed: boolean; reason?: string };
   execute: (
     args: Record<string, unknown>,
@@ -122,6 +123,7 @@ export interface RunAgentTurnParams {
   candidateReviews: GroundingContextCandidate[];
   aspectStats: ProductAspectSummaryRow[];
   truthScores: TruthScoreRow[];
+  evidenceCoverage?: EvidenceCoverage[];
   idempotencyKey?: string;
   allowedOrigins?: string[];
   signal?: AbortSignal;

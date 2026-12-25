@@ -19,6 +19,7 @@ import type {
   IDataLabRepository,
   StoredExportArtifact,
 } from './domain-repositories.interfaces';
+import type { EvidenceQualityClassification } from '../../evidence/evidence.types';
 
 const BASELINE_SAMPLE_DATASETS: DatasetRow[] = [
   {
@@ -210,7 +211,50 @@ export class SupabaseAssistantDataLabRepository
         product,
       ]),
     );
-    return ((reviewsRes.data ?? []) as ReviewRow[])
+    const reviews = (reviewsRes.data ?? []) as ReviewRow[];
+    const { data: scoreData } = await this.client
+      .from('truth_scores')
+      .select('product_id, analysis_job_id, calculated_at')
+      .in('product_id', productIds);
+    const latestScoreByProduct = new Map<
+      string,
+      { analysis_job_id: string; calculated_at: string }
+    >();
+    for (const score of (scoreData ?? []) as Array<{
+      product_id: string;
+      analysis_job_id: string;
+      calculated_at: string;
+    }>) {
+      const latest = latestScoreByProduct.get(score.product_id);
+      if (!latest || score.calculated_at > latest.calculated_at) {
+        latestScoreByProduct.set(score.product_id, score);
+      }
+    }
+    const latestJobIds = Array.from(latestScoreByProduct.values()).map(
+      (score) => score.analysis_job_id,
+    );
+    const { data: qualityData } =
+      latestJobIds.length > 0 && reviews.length > 0
+        ? await this.client
+            .from('review_quality_checks')
+            .select('review_id, classification, quality_score')
+            .in('analysis_job_id', latestJobIds)
+            .in(
+              'review_id',
+              reviews.map((review) => review.id),
+            )
+        : { data: [] };
+    const qualityByReviewId = new Map(
+      (
+        (qualityData ?? []) as Array<{
+          review_id: string;
+          classification: string;
+          quality_score: number | string;
+        }>
+      ).map((check) => [check.review_id, check]),
+    );
+
+    return reviews
       .flatMap((review) => {
         const listing = listingById.get(review.product_listing_id);
         const product = listing ? productById.get(listing.product_id) : undefined;
@@ -221,6 +265,7 @@ export class SupabaseAssistantDataLabRepository
           ? 1
           : safeKeywords.filter((keyword) => lower.includes(keyword)).length;
         if (overlap === 0) return [];
+        const quality = qualityByReviewId.get(review.id);
         return [
           {
             reviewId: review.id,
@@ -236,11 +281,14 @@ export class SupabaseAssistantDataLabRepository
             sourceUrl: review.source_url,
             originalId: review.source_review_id,
             collectedAt: review.scraped_at,
+            qualityClassification:
+              (quality?.classification as EvidenceQualityClassification | undefined) ?? null,
+            qualityScore: quality ? Number(quality.quality_score) : null,
           },
         ];
       })
       .sort((a, b) => b.overlap - a.overlap)
-      .slice(0, 64);
+      .slice(0, 500);
   }
 
   async countReviewsForSource(productIds: string[], sourceId: Marketplace): Promise<number> {

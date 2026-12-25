@@ -95,12 +95,12 @@ export function ProductHeader({
         <div className="flex flex-wrap items-center gap-2">
           {report.listings.map((l) => (
             <Badge key={l.id} tone="info">
-              {l.marketplace.toUpperCase()} ({l.country_code}) • {l.external_product_id}
+              {l.marketplace.toLowerCase() === 'amazon' ? 'Amazon' : 'Flipkart'} · {l.country_code}
             </Badge>
           ))}
-          {report.isSampleData && (
-            <Badge tone="warning">SAMPLE FIXTURE DATA — NOT LIVE MARKETPLACE SCRAPE</Badge>
-          )}
+          <Badge tone={report.isSampleData ? 'warning' : 'success'}>
+            {report.isSampleData ? 'Sample data — not live reviews' : 'Live review evidence'}
+          </Badge>
         </div>
         <h1 className="text-2xl font-bold tracking-tight">{report.product.name}</h1>
         <p className="text-sm text-slate-600 dark:text-slate-400">
@@ -137,6 +137,132 @@ export function ProductHeader({
   );
 }
 
+export function BuyerVerdictCard({ report }: { report: ReportPayload }) {
+  const ts = report.truthScore;
+  const score = ts?.truth_score;
+  const qualified = ts?.qualified_review_count ?? report.reviewVolume.qualified;
+  const confidence = ts?.confidence_score ?? 0;
+  const strengths = report.insights.filter((item) => item.insight_type === 'STRENGTH').slice(0, 2);
+  const weaknesses = report.insights.filter((item) => item.insight_type === 'WEAKNESS').slice(0, 2);
+  const suspicious = report.insights.find((item) => item.insight_type === 'SUSPICIOUS_ACTIVITY');
+
+  const ineligible = !ts || score === null || score === undefined;
+  const headline = ineligible
+    ? 'Not enough evidence for a reliable verdict yet'
+    : score >= 75
+      ? 'Strong pick for most buyers'
+      : score >= 55
+        ? 'Mixed value — check the trade-offs'
+        : 'High risk — recurring complaints outweigh praise';
+  const tone = ineligible ? 'warning' : score >= 75 ? 'success' : score >= 55 ? 'info' : 'danger';
+  const evidenceDepth =
+    qualified >= 200
+      ? 'Deep evidence base'
+      : qualified >= 100
+        ? 'Moderate evidence base'
+        : qualified >= 50
+          ? 'Limited evidence base'
+          : qualified >= 20
+            ? 'Thin evidence base'
+            : 'Very thin evidence base';
+  const caveats: string[] = [];
+  if (qualified < 100) {
+    caveats.push(
+      'Fewer than 100 qualified reviews are available for this listing. Treat this verdict as directional and compare with products that have deeper review pools.',
+    );
+  }
+  if (suspicious) {
+    caveats.push(
+      'Unusual review-burst or template patterns were detected; confidence in ratings is reduced.',
+    );
+  }
+  if (confidence < 45) {
+    caveats.push('Evidence confidence is low, so small score differences may not be meaningful.');
+  }
+
+  return (
+    <Card className="space-y-4 border-sky-200 bg-sky-50/50 dark:border-sky-900 dark:bg-sky-950/20">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <p className="text-xs font-semibold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+            Buyer verdict
+          </p>
+          <h2 className="text-xl font-bold tracking-tight">{headline}</h2>
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            Based on {qualified} qualified review{qualified === 1 ? '' : 's'} · Evidence confidence{' '}
+            {confidence}% · {evidenceDepth}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          {!ineligible && <span className="text-3xl font-bold">{score}/100</span>}
+          <Badge tone={tone}>
+            {ineligible ? 'Insufficient evidence' : (ts?.eligibility ?? 'PRELIMINARY')}
+          </Badge>
+        </div>
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <div className="space-y-2">
+          <p className="text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+            What buyers like
+          </p>
+          {strengths.length ? (
+            <ul className="space-y-1.5 text-sm">
+              {strengths.map((item) => (
+                <li key={item.id} className="flex gap-2">
+                  <span className="mt-1 text-emerald-600">•</span>
+                  <span>
+                    <strong>{item.title}</strong>
+                    {item.summary ? (
+                      <span className="text-slate-600 dark:text-slate-300"> — {item.summary}</span>
+                    ) : null}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-slate-500">
+              No consistent strengths stood out in the evidence.
+            </p>
+          )}
+        </div>
+        <div className="space-y-2">
+          <p className="text-xs font-semibold uppercase tracking-wider text-red-700 dark:text-red-400">
+            Watch-outs
+          </p>
+          {weaknesses.length ? (
+            <ul className="space-y-1.5 text-sm">
+              {weaknesses.map((item) => (
+                <li key={item.id} className="flex gap-2">
+                  <span className="mt-1 text-red-600">•</span>
+                  <span>
+                    <strong>{item.title}</strong>
+                    {item.summary ? (
+                      <span className="text-slate-600 dark:text-slate-300"> — {item.summary}</span>
+                    ) : null}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-slate-500">
+              No recurring complaint pattern was strong enough to flag.
+            </p>
+          )}
+        </div>
+      </div>
+
+      {caveats.length > 0 && (
+        <div className="space-y-1 rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+          {caveats.map((caveat) => (
+            <p key={caveat}>• {caveat}</p>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 export function TruthScoreCard({ report }: { report: ReportPayload }) {
   const ts = report.truthScore;
   const score = ts?.truth_score;
@@ -154,7 +280,7 @@ export function TruthScoreCard({ report }: { report: ReportPayload }) {
       <div className="flex items-start justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            Deterministic Truth Score ({ts?.score_version ?? 'v1.0.0'})
+            Buyer Trust Score
           </p>
           <p className="mt-1 text-4xl font-bold">
             {score !== null && score !== undefined ? `${score}` : 'Ineligible'}
@@ -177,13 +303,13 @@ export function TruthScoreCard({ report }: { report: ReportPayload }) {
       )}
       {ts && (
         <div className="grid grid-cols-2 gap-2 text-xs text-slate-600 dark:text-slate-400">
-          <div>Customer Experience: {ts.customer_experience_score ?? 'N/A'}</div>
-          <div>Aspect Satisfaction: {ts.aspect_satisfaction_score ?? 'N/A'}</div>
+          <div>Customer experience: {ts.customer_experience_score ?? 'N/A'}</div>
+          <div>Aspect satisfaction: {ts.aspect_satisfaction_score ?? 'N/A'}</div>
           <div>Consistency: {ts.experience_consistency_score ?? 'N/A'}</div>
           <div>
-            Recent ({ts.recent_window_days}d): {ts.recent_experience_score ?? 'Unavailable'}
+            Recent {ts.recent_window_days}d: {ts.recent_experience_score ?? 'Unavailable'}
           </div>
-          <div>Evidence Quality: {ts.review_evidence_quality_score ?? 'N/A'}</div>
+          <div>Evidence quality: {ts.review_evidence_quality_score ?? 'N/A'}</div>
         </div>
       )}
     </Card>
@@ -195,7 +321,7 @@ export function ConfidenceIndicator({ report }: { report: ReportPayload }) {
   return (
     <Card className="space-y-3">
       <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-        Evidence Confidence (Statistical)
+        Evidence Confidence
       </p>
       <div className="flex items-baseline justify-between">
         <span className="text-3xl font-bold">{confidence}%</span>
@@ -210,8 +336,8 @@ export function ConfidenceIndicator({ report }: { report: ReportPayload }) {
         />
       </div>
       <p className="text-xs text-slate-500">
-        Calculated deterministically from qualified volume, completeness, recency, and integrity —
-        never from model self-confidence.
+        Based on qualified review volume, completeness, recency, and review integrity — not model
+        confidence.
       </p>
     </Card>
   );
@@ -221,7 +347,7 @@ export function ReviewVolumeCard({ report }: { report: ReportPayload }) {
   return (
     <Card className="space-y-3">
       <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-        Review Pipeline Volume
+        Review Coverage
       </p>
       <div className="grid grid-cols-2 gap-3">
         <div>
@@ -521,6 +647,7 @@ export function ProductReport({
   return (
     <div className="space-y-6">
       <ProductHeader report={report} onSaveToggle={onSaveToggle} />
+      <BuyerVerdictCard report={report} />
       <div className="grid gap-4 md:grid-cols-3">
         <TruthScoreCard report={report} />
         <ConfidenceIndicator report={report} />

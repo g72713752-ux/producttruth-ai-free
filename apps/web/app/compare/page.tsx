@@ -19,6 +19,7 @@ interface ComparisonResult {
   compatibility_warning: string | null;
   summary: {
     confidenceGapWarning: string | null;
+    evidenceDepthWarning?: string | null;
     recommendedProductId: string | null;
     products: Array<{
       productId: string;
@@ -26,9 +27,12 @@ interface ComparisonResult {
       category: string | null;
       truthScore: number | null;
       confidenceScore: number;
+      eligibility?: string;
       qualifiedReviewCount: number;
+      reviewPoolDepth?: 'deep' | 'moderate' | 'limited' | 'thin';
       recentExperienceScore: number | null;
       evidenceQualityScore: number | null;
+      strengths?: Array<{ title: string; summary: string }>;
       topComplaints: Array<{ title: string; summary: string }>;
     }>;
   };
@@ -113,6 +117,11 @@ export default function ComparePage() {
                 {result.summary.confidenceGapWarning}
               </Card>
             )}
+            {result.summary.evidenceDepthWarning && (
+              <Card className="border-amber-300 bg-amber-50 text-sm text-amber-900">
+                {result.summary.evidenceDepthWarning}
+              </Card>
+            )}
             <div className="grid gap-4 md:grid-cols-2">
               {result.summary.products.map((p) => (
                 <Card key={p.productId} className="space-y-3">
@@ -123,15 +132,30 @@ export default function ComparePage() {
                     )}
                   </div>
                   <div className="grid grid-cols-2 gap-2 text-xs">
-                    <div>Truth Score: {p.truthScore ?? 'Ineligible'}</div>
+                    <div>Buyer Trust Score: {p.truthScore ?? 'Ineligible'}</div>
                     <div>Confidence: {p.confidenceScore}%</div>
-                    <div>Qualified Reviews: {p.qualifiedReviewCount}</div>
+                    <div>
+                      Qualified Reviews: {p.qualifiedReviewCount}{' '}
+                      {p.reviewPoolDepth ? `(${p.reviewPoolDepth} pool)` : ''}
+                    </div>
                     <div>Recent Score: {p.recentExperienceScore ?? 'Unavailable'}</div>
                   </div>
+                  {p.strengths && p.strengths.length > 0 && (
+                    <div className="space-y-1 text-xs text-slate-600 dark:text-slate-400">
+                      <div className="font-semibold text-emerald-700 dark:text-emerald-400">
+                        Strengths:
+                      </div>
+                      {p.strengths.slice(0, 2).map((s, idx) => (
+                        <div key={idx}>• {s.title}</div>
+                      ))}
+                    </div>
+                  )}
                   {p.topComplaints.length > 0 && (
                     <div className="space-y-1 text-xs text-slate-600 dark:text-slate-400">
-                      <div className="font-semibold">Top Complaints:</div>
-                      {p.topComplaints.map((c, idx) => (
+                      <div className="font-semibold text-red-700 dark:text-red-400">
+                        Watch-outs:
+                      </div>
+                      {p.topComplaints.slice(0, 2).map((c, idx) => (
                         <div key={idx}>• {c.title}</div>
                       ))}
                     </div>

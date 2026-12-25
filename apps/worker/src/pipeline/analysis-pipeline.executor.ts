@@ -772,6 +772,13 @@ export async function executeAnalysisPipeline(
     await transitionJob('SCORING', 92);
 
     const sentimentMap = new Map(sentiments.map((s) => [s.reviewId, s]));
+    const aspectMentionCountByReview = new Map<string, number>();
+    for (const asp of reviewAspects) {
+      aspectMentionCountByReview.set(
+        asp.reviewId,
+        (aspectMentionCountByReview.get(asp.reviewId) ?? 0) + 1,
+      );
+    }
     const scoringReviews: ScoringReviewInput[] = acceptedNormalized.map((item) => {
       const quality = qualityByReviewId.get(item.id) ?? {
         classification: 'QUALIFIED' as const,
@@ -788,6 +795,10 @@ export async function executeAnalysisPipeline(
         qualityClassification:
           quality.classification as ScoringReviewInput['qualityClassification'],
         qualityScore: quality.quality_score,
+        textWordCount: `${item.review.title ?? ''} ${item.review.text ?? ''}`
+          .split(/\s+/)
+          .filter(Boolean).length,
+        aspectMentionCount: aspectMentionCountByReview.get(item.id) ?? 0,
         sentiment: sent
           ? {
               label: sent.sentimentLabel,

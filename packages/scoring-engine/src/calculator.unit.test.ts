@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   calculateTruthScore,
+  computeReviewEvidenceWeight,
   TRUTH_SCORE_VERSION,
   TRUTH_SCORE_WEIGHTS,
   type ScoringReviewInput,
@@ -124,6 +125,66 @@ describe('calculateTruthScore', () => {
     expect(result.availableComponents).not.toContain('recentExperience');
     expect(result.availableComponents).not.toContain('aspectSatisfaction');
     expect(result.truthScore).not.toBeNull();
+  });
+
+  it('weights detailed, aspect-rich reviews more than generic short bursts', () => {
+    expect(computeReviewEvidenceWeight({ hasText: true, textWordCount: 3 })).toBeLessThan(
+      computeReviewEvidenceWeight({
+        hasText: true,
+        textWordCount: 35,
+        aspectMentionCount: 2,
+      }),
+    );
+
+    const reviews: ScoringReviewInput[] = [
+      ...Array.from({ length: 15 }, (_, i) =>
+        makeReview(i, {
+          rating: 5,
+          textWordCount: 3,
+          aspectMentionCount: 0,
+          sentiment: {
+            label: 'POSITIVE',
+            positiveProb: 0.95,
+            neutralProb: 0.03,
+            negativeProb: 0.02,
+            valid: true,
+          },
+        }),
+      ),
+      ...Array.from({ length: 5 }, (_, i) =>
+        makeReview(100 + i, {
+          rating: 1,
+          textWordCount: 35,
+          aspectMentionCount: 2,
+          sentiment: {
+            label: 'NEGATIVE',
+            positiveProb: 0.02,
+            neutralProb: 0.03,
+            negativeProb: 0.95,
+            valid: true,
+          },
+        }),
+      ),
+    ];
+    const weighted = calculateTruthScore({
+      reviews,
+      aspects: [],
+      referenceDateIso: '2026-12-01T00:00:00.000Z',
+    });
+    const unweighted = calculateTruthScore({
+      reviews: reviews.map((review) => ({
+        ...review,
+        textWordCount: undefined,
+        aspectMentionCount: undefined,
+      })),
+      aspects: [],
+      referenceDateIso: '2026-12-01T00:00:00.000Z',
+    });
+    expect(weighted.components.customerExperience).not.toBeNull();
+    expect(unweighted.components.customerExperience).not.toBeNull();
+    expect(weighted.components.customerExperience!).toBeLessThan(
+      unweighted.components.customerExperience! - 10,
+    );
   });
 
   it('is strictly deterministic across identical inputs', () => {

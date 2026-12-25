@@ -164,6 +164,7 @@ describe('ProductTruth AI API Integration Suite', () => {
     expect(report.body.truthScore.truth_score).toBeGreaterThan(50);
     expect(report.body.aspectSummaries.length).toBeGreaterThan(0);
     expect(report.body.insights.length).toBeGreaterThan(0);
+    expect(report.body.qualityOverview.QUALIFIED).toBeGreaterThan(0);
 
     // Filter reviews in Review Explorer
     const reviewsRes = await request(http)
@@ -202,6 +203,8 @@ describe('ProductTruth AI API Integration Suite', () => {
       .expect(201);
     expect(compareRes.body.compatibility_status).toBe('COMPATIBLE');
     expect(compareRes.body.summary.products).toHaveLength(2);
+    expect(compareRes.body.summary.products[0].reviewPoolDepth).toBeTruthy();
+    expect(compareRes.body.summary.products[0].strengths).toBeDefined();
 
     // 3. Evidence-grounded assistant query
     const askRes = await request(http)

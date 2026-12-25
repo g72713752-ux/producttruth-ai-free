@@ -44,6 +44,20 @@ export class ComparisonWorkflowService {
       maxConf - minConf >= 20
         ? `Evidence confidence differs materially (${minConf} vs ${maxConf}); do not rely solely on a small Truth Score difference.`
         : null;
+    const thinEntries = entries.filter(
+      (entry) => Number(entry.truthScore?.qualified_review_count ?? 0) < 100,
+    );
+    const evidenceDepthWarning =
+      thinEntries.length > 0
+        ? `Thin review evidence for ${thinEntries
+            .map(
+              (entry) =>
+                `${entry.product.name} (${Number(entry.truthScore?.qualified_review_count ?? 0)} qualified reviews)`,
+            )
+            .join(
+              ', ',
+            )}. Prefer products with deeper review pools or treat the comparison as preliminary.`
+        : null;
 
     const scoredEntries = entries
       .filter((e) => e.truthScore?.truth_score !== null && e.truthScore?.truth_score !== undefined)
@@ -60,30 +74,47 @@ export class ComparisonWorkflowService {
 
     const summary = {
       confidenceGapWarning,
+      evidenceDepthWarning,
       recommendedProductId: scoredEntries[0]?.product.id ?? null,
-      products: entries.map((e) => ({
-        productId: e.product.id,
-        name: e.product.name,
-        category: e.product.category,
-        marketplaces: e.listings.map((l) => ({
-          marketplace: l.marketplace,
-          countryCode: l.country_code,
-          externalProductId: l.external_product_id,
-          canonicalUrl: l.canonical_url,
-        })),
-        truthScore: e.truthScore?.truth_score ?? null,
-        confidenceScore: e.truthScore?.confidence_score ?? 0,
-        eligibility: e.truthScore?.eligibility ?? 'INELIGIBLE',
-        qualifiedReviewCount: e.truthScore?.qualified_review_count ?? 0,
-        recentExperienceScore: e.truthScore?.recent_experience_score ?? null,
-        evidenceQualityScore: e.truthScore?.review_evidence_quality_score ?? null,
-        aspects: e.aspects,
-        topComplaints: e.weaknesses.map((w) => ({
-          title: w.title,
-          summary: w.summary,
-          reviewIds: w.review_ids,
-        })),
-      })),
+      products: entries.map((e) => {
+        const qualified = Number(e.truthScore?.qualified_review_count ?? 0);
+        return {
+          productId: e.product.id,
+          name: e.product.name,
+          category: e.product.category,
+          marketplaces: e.listings.map((l) => ({
+            marketplace: l.marketplace,
+            countryCode: l.country_code,
+            externalProductId: l.external_product_id,
+            canonicalUrl: l.canonical_url,
+          })),
+          truthScore: e.truthScore?.truth_score ?? null,
+          confidenceScore: e.truthScore?.confidence_score ?? 0,
+          eligibility: e.truthScore?.eligibility ?? 'INELIGIBLE',
+          qualifiedReviewCount: qualified,
+          reviewPoolDepth:
+            qualified >= 200
+              ? 'deep'
+              : qualified >= 100
+                ? 'moderate'
+                : qualified >= 50
+                  ? 'limited'
+                  : 'thin',
+          recentExperienceScore: e.truthScore?.recent_experience_score ?? null,
+          evidenceQualityScore: e.truthScore?.review_evidence_quality_score ?? null,
+          aspects: e.aspects,
+          strengths: e.strengths.map((s) => ({
+            title: s.title,
+            summary: s.summary,
+            reviewIds: s.review_ids,
+          })),
+          topComplaints: e.weaknesses.map((w) => ({
+            title: w.title,
+            summary: w.summary,
+            reviewIds: w.review_ids,
+          })),
+        };
+      }),
     };
 
     const row = await this.store.repositories.comparison.createComparison({
