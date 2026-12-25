@@ -5,6 +5,7 @@ import {
   hasLiveBrowserConfig,
   hasLiveScrapingConfig,
   hasLiveStagehandConfig,
+  hasLiveHfArchiveConfig,
   hasLiveSupabaseConfig,
   loadConfig,
 } from './index.js';
@@ -23,6 +24,7 @@ describe('loadConfig', () => {
     expect(hasLiveApifyConfig(config)).toBe(false);
     expect(hasLiveScrapingConfig(config)).toBe(false);
     expect(hasLiveAIConfig(config)).toBe(false);
+    expect(hasLiveHfArchiveConfig(config)).toBe(false);
     expect(config.APIFY_ACTOR_SERVICE_URL).toBe('');
     expect(config.APIFY_FLIPKART_ACTOR_ID).toBe('MgqDrxBkXJGDF4P7I');
     expect(config.APIFY_AMAZON_ACTOR_ID).toBe('R8WeJwLuzLZ6g4Bkk');
@@ -119,6 +121,17 @@ describe('loadConfig', () => {
       STAGEHAND_BROWSER_PROVIDER: 'browserbase',
     });
     expect(hasLiveStagehandConfig(missing)).toBe(false);
+  });
+
+  it('requires a Hugging Face repo and write token (or local dir) for review archiving', () => {
+    expect(loadConfig({}).HF_DATASET_REPO).toBe('');
+    expect(hasLiveHfArchiveConfig(loadConfig({ HF_DATASET_REPO: 'owner/repo' }))).toBe(false);
+    expect(
+      hasLiveHfArchiveConfig(
+        loadConfig({ HF_DATASET_REPO: 'owner/repo', HF_WRITE_TOKEN: 'hf_test' }),
+      ),
+    ).toBe(true);
+    expect(hasLiveHfArchiveConfig(loadConfig({ HF_DATASET_LOCAL_DIR: '/tmp/hf' }))).toBe(true);
   });
 
   it('rejects invalid port numbers', () => {

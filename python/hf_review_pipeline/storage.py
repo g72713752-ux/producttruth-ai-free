@@ -241,6 +241,7 @@ class ReviewBuffer:
         retry_base_delay_seconds: float = DEFAULT_RETRY_BASE_DELAY_SECONDS,
         compression: str = DEFAULT_COMPRESSION,
         upload_fn: Callable[[str, str], Any] | None = None,
+        remote_path_builder: Callable[[str, datetime | None], str] | None = None,
         register_atexit: bool = True,
     ) -> None:
         self.repo_id = repo_id or os.getenv("HF_DATASET_REPO")
@@ -261,6 +262,7 @@ class ReviewBuffer:
         self.retry_base_delay_seconds = retry_base_delay_seconds
         self.compression = compression
         self._upload_fn = upload_fn
+        self._remote_path_builder = remote_path_builder
         self._rows: dict[str, dict[str, Any]] = {}
         self._estimated_bytes = 0
         self._closed = False
@@ -306,7 +308,11 @@ class ReviewBuffer:
         table = table.sort_by(
             [("product_id", "ascending"), ("review_id", "ascending")]
         )
-        remote_path = build_remote_shard_path(platform, now=now)
+        remote_path = (
+            self._remote_path_builder(platform, now)
+            if self._remote_path_builder is not None
+            else build_remote_shard_path(platform, now=now)
+        )
         fd, tmp_name = tempfile.mkstemp(prefix="pt_reviews_", suffix=".parquet")
         os.close(fd)
         tmp_path = Path(tmp_name)

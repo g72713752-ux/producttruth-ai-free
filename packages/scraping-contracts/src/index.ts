@@ -79,6 +79,7 @@ export interface NormalizedReview {
   helpfulVotes?: number;
   variant?: string;
   sourceUrl?: string;
+  reviewerName?: string;
   scrapedAt: string;
   rawPayloadReference: string;
 }

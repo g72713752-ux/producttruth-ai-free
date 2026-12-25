@@ -397,6 +397,13 @@ export class GenericReviewNormalizer {
         raw.certifiedBuyer ??
         raw.verified,
     );
+    const reviewerName =
+      asOptionalString(raw.author) ??
+      asOptionalString(raw.reviewerName) ??
+      asOptionalString(raw.reviewer_name) ??
+      asOptionalString(raw.reviewer) ??
+      asOptionalString(raw.user_name) ??
+      asOptionalString(raw.userName);
     const helpfulVotes = parseHelpfulVotes(
       raw.helpfulVotes ??
         raw.helpful_count ??
@@ -437,6 +444,7 @@ export class GenericReviewNormalizer {
       helpfulVotes: helpfulVotes !== undefined ? Math.max(0, Math.round(helpfulVotes)) : undefined,
       variant,
       sourceUrl,
+      reviewerName,
       scrapedAt: ctx.scrapedAt ?? new Date().toISOString(),
       rawPayloadReference: ctx.rawPayloadReference,
     };

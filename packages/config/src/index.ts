@@ -196,6 +196,13 @@ export const EnvSchema = z.object({
   DEFAULT_FREE_DAILY_REVIEWS: z.coerce.number().int().positive().default(40),
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
   SENTRY_DSN: z.string().optional().default(''),
+  HF_DATASET_REPO: z.string().trim().default(''),
+  HF_WRITE_TOKEN: z.string().default(''),
+  HF_READ_TOKEN: z.string().default(''),
+  HF_REVIEW_CACHE_TTL_MS: z.coerce.number().int().positive().default(60000),
+  HF_DATASET_LOCAL_DIR: z.string().trim().default(''),
+  HF_PYTHON_BIN: z.string().trim().default('python3'),
+  HF_UPLOAD_TIMEOUT_MS: z.coerce.number().int().positive().default(120000),
 });
 
 export type AppConfig = z.infer<typeof EnvSchema>;
@@ -271,6 +278,11 @@ export function hasLiveScrapingConfig(config: AppConfig): boolean {
   return (
     hasLiveApifyConfig(config) || hasLiveStagehandConfig(config) || hasLiveBrowserConfig(config)
   );
+}
+
+export function hasLiveHfArchiveConfig(config: AppConfig): boolean {
+  if (config.HF_DATASET_LOCAL_DIR) return true;
+  return Boolean(config.HF_DATASET_REPO && config.HF_WRITE_TOKEN);
 }
 
 export function hasLiveAIConfig(config: AppConfig): boolean {

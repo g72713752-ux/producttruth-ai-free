@@ -32,6 +32,7 @@ import {
   resolvePipelineAIProvider,
   resolveScrapingPollPolicy,
   summarizeScrapingIssue,
+  syncReviewsToHuggingFace,
   waitForScrapingRunStatus,
 } from '@producttruth/worker/pipeline';
 import { pingWorkerRedis, validateRedisUrl } from '@producttruth/worker/runtime';
@@ -581,6 +582,46 @@ export class PipelineRunnerService implements OnModuleDestroy {
           }
         }
       });
+
+      if (!isSample && acceptedNormalized.length > 0) {
+        try {
+          const latestProductName =
+            this.store.readLocalState().products.find((item) => item.id === product.id)?.name ??
+            product.name;
+          const archive = await syncReviewsToHuggingFace(this.store.config, {
+            platform: listing.marketplace,
+            productId: listing.external_product_id,
+            productTitle: latestProductName,
+            shardKey: listing.external_product_id,
+            reviews: acceptedNormalized.map(({ id, review }) => ({
+              reviewId: review.reviewId ?? id,
+              rating: review.rating ?? null,
+              reviewTitle: review.title ?? null,
+              reviewText: review.text ?? null,
+              reviewerName: review.reviewerName ?? null,
+              verifiedPurchase: review.verifiedPurchase ?? null,
+              reviewDate: review.reviewDate ?? null,
+              scrapedAt: review.scrapedAt,
+            })),
+          });
+          if (archive.shards.length > 0) {
+            this.logger.info('Archived reviews to Hugging Face dataset', {
+              job_id: jobId,
+              shards: archive.shards.map((shard) => ({
+                platform: shard.platform,
+                remote_path: shard.remote_path,
+                row_count: shard.row_count,
+                byte_size: shard.byte_size,
+              })),
+            });
+          }
+        } catch (error) {
+          this.logger.error('Hugging Face review archive failed', {
+            job_id: jobId,
+            errorMessage: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
 
       if (this.isJobCancelled(jobId)) return;
       this.transitionJob(jobId, 'ANALYZING', 82);

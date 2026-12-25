@@ -52,9 +52,20 @@ Behavior:
 - Groups buffered rows by `platform`, sorts by `product_id`, writes ZSTD Parquet with
   `row_group_size=25000` and Parquet statistics.
 - Uploads each shard in one request via `huggingface_hub.HfApi().upload_file()` to:
-  `data/{platform}/{YYYY-MM}/reviews_{timestamp}_{uuid}.parquet`.
+  `data/{platform}/{YYYY-MM}/reviews_{timestamp}_{uuid}.parquet` by default.
+- The app's live analysis pipeline automatically archives every non-sample scrape to
+  `data/{platform}/{YYYY-MM}/reviews_{externalProductId}.parquet` via
+  `scripts/save_reviews_to_hf.py`. Re-scraping the same product overwrites its shard
+  instead of duplicating rows in the Review Archive.
 - Retries uploads with exponential backoff; deletes the temporary file only after a
   confirmed upload. Failed shard temp files are retained for recovery.
+
+Pipeline integration:
+- API in-memory runner and BullMQ worker both call `syncReviewsToHuggingFace()` after
+  review normalization/deduplication and before AI analysis, so scraped reviews are
+  archived even if the AI stage later fails or is rate-limited.
+- Requires `HF_DATASET_REPO` + `HF_WRITE_TOKEN` (or `HF_DATASET_LOCAL_DIR` for local
+  offline testing). Unset configuration is a no-op and never blocks analysis.
 
 Install Python dependencies:
 
