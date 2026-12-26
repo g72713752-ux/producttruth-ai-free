@@ -647,6 +647,14 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
           typeof args.limit === 'number' && Number.isFinite(args.limit)
             ? Math.min(8, Math.max(1, Math.round(args.limit)))
             : 5;
+        ctx.reportProgress?.({
+          message:
+            marketplace === 'amazon'
+              ? 'Searching Amazon listings...'
+              : marketplace === 'flipkart'
+                ? 'Searching Flipkart listings...'
+                : 'Searching product listings...',
+        });
         const found = await this.findProducts({
           userId: ctx.userId,
           query,
@@ -710,6 +718,7 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
           args.marketplace === 'amazon' || args.marketplace === 'flipkart'
             ? args.marketplace
             : 'auto';
+        ctx.reportProgress?.({ message: 'Searching the web...' });
         const webResults = await searchFreeWeb({ query, limit });
         let products: ProductSearchResult[] = [];
         let productMeta: {
@@ -720,6 +729,7 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
           error?: string;
         } | null = null;
         if (looksLikeProductRequest(query) || looksLikeRandomProductRequest(query)) {
+          ctx.reportProgress?.({ message: 'Searching product listings...' });
           const found = await this.findProducts({
             userId: ctx.userId,
             query,
@@ -979,6 +989,7 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
             }
 
             let rawTurnContent = '';
+            emitter.status('model', 'Generating response...', 'running');
             const turnRes = await params.aiProvider.generateAgentTurn!({
               promptVersion: PROMPT_VERSIONS.ASSISTANT,
               messages,
@@ -997,6 +1008,7 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
                 ) {
                   const nextChunk = partial.slice(streamedAnswerText.length);
                   streamedAnswerText = partial;
+                  emitter.status('respond', 'Writing your response...', 'running');
                   emit({ type: 'assistant_delta', runId, delta: nextChunk });
                 }
               },
@@ -1051,7 +1063,13 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
                   ts: new Date().toISOString(),
                 });
 
-                const execRes = await toolRegistry.execute(call, toolCtx);
+                const callCtx: ToolExecutionContext = {
+                  ...toolCtx,
+                  operationId: call.id,
+                  reportProgress: (progress) =>
+                    emitter.progress(call.id, call.function.name, progress),
+                };
+                const execRes = await toolRegistry.execute(call, callCtx);
                 const toolEvent: AgentExecutedToolEvent = {
                   toolCallId: call.id,
                   name: call.function.name,
@@ -1138,6 +1156,7 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
             insufficientFromModel = turnCandidateReviews.length === 0 && toolEvents.length === 0;
           }
         } else {
+          emitter.status('model', 'Generating response...', 'running');
           const aiRes = await params.aiProvider.generateStructured({
             taskType: 'ASSISTANT_RESPONSE',
             promptVersion: PROMPT_VERSIONS.ASSISTANT,
@@ -1245,6 +1264,9 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
             emit({ type: 'assistant_delta', runId, delta: sanitizedAnswer, replace: true });
           }
         } else {
+          if (params.localAnswer === undefined) {
+            emitter.status('respond', 'Writing your response...', 'running');
+          }
           for (let i = 0; i < sanitizedAnswer.length; i += chunkSize) {
             if (runController.signal.aborted) {
               throw new Error('Assistant run cancelled.');

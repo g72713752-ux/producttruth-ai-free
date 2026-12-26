@@ -2,6 +2,7 @@ import type {
   AgentContentEvent,
   AgentDoneEvent,
   AgentErrorEvent,
+  AgentOperationProgress,
   AgentStatusEvent,
   AgentStatusState,
   AgentStreamEvent,
@@ -74,6 +75,8 @@ export class AgentEventEmitter {
   private started = false;
   private terminal = false;
   private lastRunningKey = '';
+  private lastProgressKey = '';
+  private readonly activeOperations = new Map<string, { toolName: string; startedAt: number }>();
   private activityEvents: AgentStreamEvent[] = [];
 
   constructor(private readonly options: AgentEventEmitterOptions) {}
@@ -107,6 +110,19 @@ export class AgentEventEmitter {
             sequence: ++this.sequence,
           } as AgentStreamEvent)
         : event;
+    logger.debug('Agent event emitted', {
+      event: 'agent.event',
+      run_id: this.options.runId,
+      conversation_id: this.options.conversationId,
+      event_id: eventIdOf(enriched) ?? null,
+      event_type: enriched.type,
+      operation_id: (('operation_id' in enriched && enriched.operation_id) ||
+        ('toolCallId' in enriched && enriched.toolCallId) ||
+        ('tool_id' in enriched && enriched.tool_id) ||
+        null) as string | null,
+      sequence:
+        'sequence' in enriched && typeof enriched.sequence === 'number' ? enriched.sequence : null,
+    });
     if (isPersistedActivity(enriched) || persisted) {
       this.activityEvents.push(enriched);
       if (this.activityEvents.length > 200) this.activityEvents.shift();
@@ -159,11 +175,19 @@ export class AgentEventEmitter {
     phase: string,
     text: string,
     state: AgentStatusState = 'running',
-    options: { toolCallId?: string; legacyLabel?: string } = {},
+    options: {
+      toolCallId?: string;
+      operationId?: string;
+      progress?: AgentOperationProgress;
+      legacyLabel?: string;
+    } = {},
   ): void {
     if (this.terminal) return;
     const safeText = sanitizeStatusText(text);
-    const key = `${phase}:${state}:${safeText}`;
+    const progressKey = options.progress
+      ? `:${options.progress.current}/${options.progress.total}/${options.progress.unit ?? ''}`
+      : '';
+    const key = `${options.operationId ?? options.toolCallId ?? ''}:${phase}:${state}:${safeText}${progressKey}`;
     if (state === 'running' && key === this.lastRunningKey) return;
     if (state === 'running') this.lastRunningKey = key;
     else if (state !== 'pending') this.lastRunningKey = '';
@@ -177,6 +201,8 @@ export class AgentEventEmitter {
       text: safeText,
       timestamp: '',
       ...(options.toolCallId ? { toolCallId: options.toolCallId } : {}),
+      ...(options.operationId ? { operation_id: options.operationId } : {}),
+      ...(options.progress ? { progress: options.progress } : {}),
     };
     this.dispatch(event);
     if (options.legacyLabel) {
@@ -191,25 +217,139 @@ export class AgentEventEmitter {
 
   statusForStep(state: string, label?: string): void {
     const meta = statusForStep(state, label);
+    if (!meta) return;
     this.status(meta.phase, meta.text, 'running', label ? { legacyLabel: label } : {});
+  }
+
+  /**
+   * Reports real operation progress supplied by an executing tool. Invalid
+   * counts/percentages are rejected instead of being displayed or guessed.
+   */
+  progress(operationId: string, toolName: string, report: AgentOperationProgress): void {
+    if (this.terminal) return;
+    if (!operationId || typeof operationId !== 'string') return;
+    if (!report || typeof report !== 'object') return;
+    const meta = getToolStatus(toolName);
+    const safeMessage = sanitizeStatusText(report.message || meta.label);
+    let normalizedProgress: AgentOperationProgress | undefined;
+    if (report.current !== undefined || report.total !== undefined) {
+      const { current, total } = report;
+      const validCurrent = typeof current === 'number' && Number.isFinite(current) && current >= 0;
+      const validTotal = typeof total === 'number' && Number.isFinite(total) && total > 0;
+      if (
+        !validCurrent ||
+        !validTotal ||
+        !Number.isInteger(current) ||
+        !Number.isInteger(total) ||
+        current > total
+      ) {
+        logger.warn('Invalid tool progress rejected', {
+          event: 'agent.tool.progress.rejected',
+          run_id: this.options.runId,
+          conversation_id: this.options.conversationId,
+          operation_id: operationId,
+          tool_name: toolName,
+        });
+        return;
+      }
+      const unit =
+        typeof report.unit === 'string' && report.unit.trim()
+          ? sanitizeStatusText(report.unit.trim(), 24)
+          : undefined;
+      normalizedProgress = {
+        current,
+        total,
+        ...(unit ? { unit } : {}),
+      };
+    }
+    const key = `${operationId}:${safeMessage}:${normalizedProgress?.current ?? ''}:${normalizedProgress?.total ?? ''}:${normalizedProgress?.unit ?? ''}`;
+    if (key === this.lastProgressKey) return;
+    this.lastProgressKey = key;
+    this.status(meta.phase, safeMessage, 'running', {
+      toolCallId: operationId,
+      operationId,
+      ...(normalizedProgress ? { progress: normalizedProgress } : {}),
+    });
+  }
+
+  startOperation(operationId: string, toolName: string): void {
+    this.toolStart(operationId, toolName);
+  }
+
+  finishOperation(
+    operationId: string,
+    toolName: string,
+    success: boolean,
+    durationMs?: number,
+  ): void {
+    this.toolFinish(operationId, toolName, success, durationMs);
+  }
+
+  private finishActiveOperations(state: 'completed' | 'failed' | 'cancelled'): void {
+    if (!this.activeOperations.size) return;
+    const active = Array.from(this.activeOperations.entries());
+    this.activeOperations.clear();
+    for (const [operationId, operation] of active) {
+      const meta = getToolStatus(operation.toolName);
+      const text = statusEventText(
+        meta.phase,
+        state === 'completed' ? 'completed' : state === 'failed' ? 'failed' : 'cancelled',
+        operation.toolName,
+      );
+      const event: AgentToolEvent = {
+        type: 'tool',
+        event_id: '',
+        runId: this.options.runId,
+        conversationId: this.options.conversationId,
+        tool_id: operationId,
+        operation_id: operationId,
+        tool_name: operation.toolName,
+        display_name: meta.displayName,
+        phase: meta.phase,
+        text,
+        state,
+        timestamp: '',
+        duration_ms: Math.max(0, Date.now() - operation.startedAt),
+      };
+      this.dispatch(event);
+      logger.info('Agent tool execution terminated', {
+        event:
+          state === 'completed'
+            ? 'agent.tool.completed'
+            : state === 'failed'
+              ? 'agent.tool.failed'
+              : 'agent.tool.cancelled',
+        run_id: this.options.runId,
+        conversation_id: this.options.conversationId,
+        tool_name: operation.toolName,
+        tool_call_id: operationId,
+      });
+    }
   }
 
   private toolStart(toolCallId: string, toolName: string): void {
     if (this.terminal) return;
     const meta = getToolStatus(toolName);
+    this.activeOperations.set(toolCallId, { toolName, startedAt: Date.now() });
     const event: AgentToolEvent = {
       type: 'tool',
       event_id: '',
       runId: this.options.runId,
       conversationId: this.options.conversationId,
       tool_id: toolCallId,
+      operation_id: toolCallId,
       tool_name: toolName,
       display_name: meta.displayName,
+      phase: meta.phase,
+      text: meta.label,
       state: 'running',
       timestamp: '',
     };
     this.dispatch(event);
-    this.status(meta.phase, meta.label, 'running', { toolCallId });
+    this.status(meta.phase, meta.label, 'running', {
+      toolCallId,
+      operationId: toolCallId,
+    });
     logger.info('Agent tool execution started', {
       event: 'agent.tool.started',
       run_id: this.options.runId,
@@ -226,22 +366,30 @@ export class AgentEventEmitter {
     durationMs?: number,
   ): void {
     if (this.terminal) return;
+    this.activeOperations.delete(toolCallId);
     const meta = getToolStatus(toolName);
     const state = success ? 'completed' : 'failed';
+    const text = statusEventText(meta.phase, state, toolName);
     const event: AgentToolEvent = {
       type: 'tool',
       event_id: '',
       runId: this.options.runId,
       conversationId: this.options.conversationId,
       tool_id: toolCallId,
+      operation_id: toolCallId,
       tool_name: toolName,
       display_name: meta.displayName,
+      phase: meta.phase,
+      text,
       state,
       timestamp: '',
       ...(typeof durationMs === 'number' ? { duration_ms: durationMs } : {}),
     };
     this.dispatch(event);
-    this.status(meta.phase, statusEventText(meta.phase, state, toolName), state, { toolCallId });
+    this.status(meta.phase, text, state, {
+      toolCallId,
+      operationId: toolCallId,
+    });
     const logFields = {
       event: success ? 'agent.tool.completed' : 'agent.tool.failed',
       run_id: this.options.runId,
@@ -270,7 +418,6 @@ export class AgentEventEmitter {
 
   done(messageId: string): void {
     if (this.terminal) return;
-    this.status('respond', 'Answer ready', 'completed');
     const event: AgentDoneEvent = {
       type: 'done',
       event_id: '',
@@ -283,6 +430,7 @@ export class AgentEventEmitter {
   }
 
   error(code: string, message: string, statusCode?: number): void {
+    this.finishActiveOperations('failed');
     const event: AgentErrorEvent = {
       type: 'error',
       event_id: this.nextEventId(),
@@ -309,7 +457,6 @@ export class AgentEventEmitter {
         if (this.started) return;
         this.started = true;
         this.dispatchLegacy(event);
-        this.status('understand', 'Understanding your request...', 'running');
         logger.info('Agent execution started', {
           event: 'agent.run.started',
           run_id: this.options.runId,
@@ -318,8 +465,8 @@ export class AgentEventEmitter {
         return;
       }
       case 'progress': {
-        const meta = statusForStep('TOOL_EXECUTION', event.label);
-        this.status(meta.phase, meta.text, 'running');
+        // Legacy progress only relays the workflow's own label. Typed status
+        // narration is emitted by the actual tool/operation lifecycle.
         this.dispatchProgress(event);
         return;
       }
@@ -356,6 +503,7 @@ export class AgentEventEmitter {
           conversation_id: this.options.conversationId,
           error_code: 'AGENT_EXECUTION_ERROR',
         });
+        this.finishActiveOperations('failed');
         this.status('error', 'Unable to complete the request', 'failed');
         const failure: AgentErrorEvent = {
           type: 'error',
@@ -378,12 +526,14 @@ export class AgentEventEmitter {
           run_id: this.options.runId,
           conversation_id: this.options.conversationId,
         });
+        this.finishActiveOperations('cancelled');
         this.status('cancel', 'Stopped', 'cancelled');
         this.dispatchLegacy(event);
         return;
       }
       case 'error': {
         // Legacy untyped error events from stream controllers.
+        this.finishActiveOperations('failed');
         const failure: AgentErrorEvent = {
           type: 'error',
           event_id: this.nextEventId(),

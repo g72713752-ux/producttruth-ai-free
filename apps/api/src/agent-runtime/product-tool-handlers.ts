@@ -54,6 +54,24 @@ export function buildProductWorkflowTools(deps: {
 }): RegisteredAgentTool[] {
   const { store, evidence, pipelineRunner, budgetQuota, comparison, agentTimeoutMs } = deps;
 
+  function reportProgress(
+    ctx: {
+      reportProgress?: (progress: {
+        message?: string;
+        current?: number;
+        total?: number;
+        unit?: string;
+      }) => void;
+    },
+    progress: { message?: string; current?: number; total?: number; unit?: string },
+  ) {
+    try {
+      ctx.reportProgress?.(progress);
+    } catch {
+      // Progress reporting must never interrupt tool execution.
+    }
+  }
+
   async function authorizedCatalog(userId: string): Promise<ProductListItem[]> {
     const items = await store.repositories.products.listProducts(userId);
     if (!items.length) return [];
@@ -331,7 +349,36 @@ export function buildProductWorkflowTools(deps: {
 
       const waitLimitMs = Math.max(15_000, Math.min(agentTimeoutMs - 8_000, 1_790_000));
       const startedAt = Date.now();
+      const statusNarration: Record<string, string> = {
+        QUEUED: 'Waiting to collect reviews...',
+        VALIDATING: 'Validating the product listing...',
+        SCRAPING: 'Collecting customer reviews...',
+        INGESTING: 'Organizing collected reviews...',
+        NORMALIZING: 'Cleaning review data...',
+        DEDUPLICATING: 'Removing duplicate reviews...',
+        ANALYZING: 'Analyzing review evidence...',
+        SCORING: 'Scoring product evidence...',
+      };
+      let lastProgressKey = '';
+      const reportJobProgress = (currentJob: NonNullable<typeof job>) => {
+        const total = Math.max(1, Math.round(currentJob.requested_review_limit || reviewLimit));
+        const collected = Math.max(
+          0,
+          Math.min(total, Math.round(currentJob.collected_review_count || 0)),
+        );
+        const message = statusNarration[currentJob.status] ?? 'Analyzing product information...';
+        const key = `${currentJob.status}:${collected}:${total}`;
+        if (key === lastProgressKey) return;
+        lastProgressKey = key;
+        reportProgress(ctx, {
+          message,
+          current: collected,
+          total,
+          unit: 'reviews',
+        });
+      };
       let job = await store.repositories.dataLab.getAnalysisJobById(jobId);
+      if (job) reportJobProgress(job);
       while (job && !TERMINAL_JOB_STATUSES.has(job.status as JobStatus)) {
         if (ctx.signal.aborted) {
           return {
@@ -355,6 +402,7 @@ export function buildProductWorkflowTools(deps: {
         }
         await sleep(250);
         job = await store.repositories.dataLab.getAnalysisJobById(jobId);
+        if (job) reportJobProgress(job);
       }
 
       if (!job) {
@@ -522,6 +570,9 @@ export function buildProductWorkflowTools(deps: {
           ? Math.min(MAX_EVIDENCE_REVIEWS, Math.max(1, Math.round(args.limit)))
           : MAX_EVIDENCE_REVIEWS;
       try {
+        reportProgress(ctx, {
+          message: `Extracting reviews from ${matched.length} product${matched.length === 1 ? '' : 's'}...`,
+        });
         const retrieved = await evidence.retrieve({
           productIds: matched,
           question,
@@ -611,6 +662,7 @@ export function buildProductWorkflowTools(deps: {
         };
       }
       try {
+        reportProgress(ctx, { message: `Comparing ${uniqueIds.length} products...` });
         const result = await comparison.createComparison(ctx.userId, {
           productIds: uniqueIds,
           ...(typeof args.title === 'string' && args.title.trim()

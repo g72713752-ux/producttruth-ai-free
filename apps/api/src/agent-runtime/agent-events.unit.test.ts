@@ -53,18 +53,32 @@ describe('AgentEventEmitter', () => {
     });
 
     const statusEvents = events.filter((event) => event.type === 'status');
-    expect(statusEvents.length).toBeGreaterThanOrEqual(3);
+    expect(statusEvents).toHaveLength(2);
     expect(statusEvents.every((event) => event.text.length <= 50)).toBe(true);
     expect(statusEvents.some((event) => event.text === 'Searching the web...')).toBe(true);
+    expect(statusEvents.some((event) => event.text === 'Web search complete')).toBe(true);
+    expect(
+      statusEvents.some(
+        (event) =>
+          /understanding|planning|preparing your final answer/i.test(event.text) ||
+          event.text.includes('Sensitive raw summary'),
+      ),
+    ).toBe(false);
 
     const toolEvents = events.filter((event) => event.type === 'tool');
     expect(toolEvents).toHaveLength(2);
     expect(toolEvents[0]).toMatchObject({
       tool_id: 'tool-1',
       display_name: 'Web Search',
+      phase: 'search',
+      text: 'Searching the web...',
       state: 'running',
     });
-    expect(toolEvents[1]).toMatchObject({ state: 'completed', duration_ms: 1200 });
+    expect(toolEvents[1]).toMatchObject({
+      state: 'completed',
+      text: 'Web search complete',
+      duration_ms: 1200,
+    });
 
     const content = events.find((event) => event.type === 'content');
     expect(content).toMatchObject({ delta: 'Hello' });
@@ -80,6 +94,8 @@ describe('AgentEventEmitter', () => {
     expect(events.some((event) => event.type === 'assistant_completed')).toBe(true);
     expect(persisted.some((event) => event.type === 'content')).toBe(false);
     expect(persisted.some((event) => event.type === 'done')).toBe(true);
+    const runStarted = events.find((event) => event.type === 'run_started');
+    expect(runStarted).toBeTruthy();
   });
 
   it('suppresses repeated identical running status events', () => {
@@ -95,22 +111,128 @@ describe('AgentEventEmitter', () => {
     expect(events.filter((event) => event.type === 'status')).toHaveLength(1);
   });
 
-  it('emits cancellation and failure events and stops further activity', () => {
+  it('forwards validated real tool progress and rejects invalid or duplicate progress', () => {
     const events: AgentStreamEvent[] = [];
     const emitter = new AgentEventEmitter({
-      runId: 'run-2',
-      conversationId: 'conv-2',
+      runId: 'run-progress',
+      conversationId: 'conv-progress',
       sink: (event) => events.push(event),
     });
-    emitter.forward({ type: 'run_cancelled', runId: 'run-2', reason: 'cancelled' });
-    emitter.status('search', 'Should not appear', 'running');
-    expect(emitter.isTerminal()).toBe(true);
-    expect(events.some((event) => event.type === 'status' && event.state === 'cancelled')).toBe(
-      true,
-    );
-    expect(events.some((event) => event.type === 'run_cancelled')).toBe(true);
+    emitter.startOperation('op-1', 'review_extractor');
+    emitter.progress('op-1', 'review_extractor', {
+      message: 'Extracting customer reviews...',
+      current: 0,
+      total: 1000,
+      unit: 'reviews',
+    });
+    emitter.progress('op-1', 'review_extractor', {
+      message: 'Extracting customer reviews...',
+      current: 0,
+      total: 1000,
+      unit: 'reviews',
+    });
+    emitter.progress('op-1', 'review_extractor', {
+      message: 'Extracting customer reviews...',
+      current: 240,
+      total: 1000,
+      unit: 'reviews',
+    });
+    // Invalid progress must be rejected rather than displayed/guessed.
+    emitter.progress('op-1', 'review_extractor', {
+      message: 'Extracting customer reviews...',
+      current: 1200,
+      total: 1000,
+      unit: 'reviews',
+    });
+    emitter.progress('op-1', 'review_extractor', {
+      message: 'Extracting customer reviews...',
+      current: -1,
+      total: 1000,
+      unit: 'reviews',
+    });
+    emitter.progress('op-1', 'review_extractor', {
+      message: 'Extracting customer reviews...',
+      current: 10,
+      total: 0,
+      unit: 'reviews',
+    });
+    emitter.progress('op-1', 'review_extractor', {
+      message: 'Extracting customer reviews...',
+      current: 10,
+    });
+    emitter.finishOperation('op-1', 'review_extractor', true, 4200);
+
+    const progressEvents = events.filter((event) => event.type === 'status' && event.progress);
+    expect(progressEvents).toHaveLength(2);
+    expect(progressEvents.map((event) => event.type === 'status' && event.progress)).toEqual([
+      { current: 0, total: 1000, unit: 'reviews' },
+      { current: 240, total: 1000, unit: 'reviews' },
+    ]);
     expect(
-      events.some((event) => event.type === 'status' && event.text === 'Should not appear'),
+      progressEvents.every((event) => event.type === 'status' && event.operation_id === 'op-1'),
+    ).toBe(true);
+    const finished = events.find((event) => event.type === 'tool' && event.state === 'completed');
+    expect(finished).toMatchObject({ operation_id: 'op-1', duration_ms: 4200 });
+  });
+
+  it('reports failed tool operations and cancels active operations on cancellation', () => {
+    const failedEvents: AgentStreamEvent[] = [];
+    const failedEmitter = new AgentEventEmitter({
+      runId: 'run-fail',
+      conversationId: 'conv-f',
+      sink: (event) => failedEvents.push(event),
+    });
+    failedEmitter.forward({
+      type: 'tool_call_started',
+      runId: 'run-fail',
+      toolCallId: 'tool-f',
+      name: 'web_search',
+      ts: '2026-12-26T00:00:00.000Z',
+    });
+    failedEmitter.forward({
+      type: 'tool_call_finished',
+      runId: 'run-fail',
+      toolCallId: 'tool-f',
+      name: 'web_search',
+      success: false,
+      summary: 'Search failed',
+      durationMs: 500,
+      ts: '2026-12-26T00:00:01.000Z',
+    });
+    expect(
+      failedEvents.some(
+        (event) =>
+          event.type === 'tool' && event.state === 'failed' && event.text === 'Web search failed',
+      ),
+    ).toBe(true);
+    expect(
+      failedEvents.some(
+        (event) =>
+          event.type === 'status' && event.state === 'failed' && event.operation_id === 'tool-f',
+      ),
+    ).toBe(true);
+
+    const cancelEvents: AgentStreamEvent[] = [];
+    const cancelEmitter = new AgentEventEmitter({
+      runId: 'run-cancel',
+      conversationId: 'conv-c',
+      sink: (event) => cancelEvents.push(event),
+    });
+    cancelEmitter.startOperation('op-c', 'search_products');
+    cancelEmitter.forward({ type: 'run_cancelled', runId: 'run-cancel', reason: 'stopped' });
+    cancelEmitter.status('search', 'Should not appear', 'running');
+    expect(cancelEmitter.isTerminal()).toBe(true);
+    expect(
+      cancelEvents.some(
+        (event) =>
+          event.type === 'tool' && event.state === 'cancelled' && event.operation_id === 'op-c',
+      ),
+    ).toBe(true);
+    expect(
+      cancelEvents.some((event) => event.type === 'status' && event.state === 'cancelled'),
+    ).toBe(true);
+    expect(
+      cancelEvents.some((event) => event.type === 'status' && event.text === 'Should not appear'),
     ).toBe(false);
   });
 });
@@ -135,9 +257,9 @@ describe('AgentRunHub', () => {
         () => undefined,
       ),
     ).toBeNull();
-    publisher.status('understand', 'Understanding your request...', 'running');
+    publisher.status('search', 'Searching the web...', 'running');
     const firstId = publisher.lastEventId!;
-    publisher.status('plan', 'Planning the best approach...', 'running');
+    publisher.status('compare', 'Comparing available products...', 'running');
     const unsub = agentRunHub.subscribe(
       'hub-run-1',
       'user-a',

@@ -4,6 +4,7 @@ export type AgentActivityLifecycle =
   | 'AGENT_RUNNING'
   | 'TOOL_EXECUTION'
   | 'TOOL_COMPLETED'
+  | 'TOOL_FAILED'
   | 'CONTENT_STREAMING'
   | 'COMPLETED'
   | 'CANCELLED'
@@ -13,6 +14,15 @@ export type AgentActivityLifecycle =
 
 export type AgentActivityDisplayMode = 'pill' | 'drawer' | 'timeline';
 export type AgentActivityItemKind = 'status' | 'tool';
+export type AgentConnectionState =
+  'idle' | 'connecting' | 'connected' | 'reconnecting' | 'interrupted' | 'closed';
+export type AgentOperationStatus = 'idle' | 'running' | 'completed' | 'failed' | 'cancelled';
+
+export interface AgentOperationProgress {
+  current: number;
+  total: number;
+  unit?: string;
+}
 
 export interface AgentActivityItem {
   id: string;
@@ -27,14 +37,20 @@ export interface AgentActivityItem {
   toolName?: string;
   displayName?: string;
   durationMs?: number;
+  progress?: AgentOperationProgress;
 }
 
 export interface AgentActivityState {
   activeStatus: string | null;
+  activeStatusState: AgentActivityItem['state'] | null;
   statusHistory: AgentActivityItem[];
   activeTools: AgentActivityItem[];
   completedTools: AgentActivityItem[];
   failedTools: AgentActivityItem[];
+  activeOperationId: string | null;
+  activeOperation: AgentActivityItem | null;
+  activeProgress: AgentOperationProgress | null;
+  operationStatus: AgentOperationStatus;
   currentPhase: string | null;
   isAgentRunning: boolean;
   isStreamingResponse: boolean;
@@ -43,6 +59,7 @@ export interface AgentActivityState {
   executionCompletedAt: string | null;
   activityDisplayMode: AgentActivityDisplayMode;
   lifecycle: AgentActivityLifecycle;
+  connectionState: AgentConnectionState;
   runId: string | null;
   conversationId: string | null;
   lastEventId: string | null;
@@ -66,6 +83,7 @@ export interface AgentStreamEnvelope {
   sequence?: number;
   toolCallId?: string;
   tool_id?: string;
+  operation_id?: string;
   tool_name?: string;
   toolName?: string;
   display_name?: string;
@@ -83,17 +101,117 @@ export interface AgentStreamEnvelope {
   label?: string;
   statusCode?: number;
   name?: string;
+  progress?: unknown;
 }
 
 const MAX_SEEN_EVENTS = 500;
+const MAX_STATUS_ITEMS = 80;
+const MAX_TOOL_ITEMS = 80;
+
+function sanitizeDisplayText(value: unknown, fallback?: string): string | null {
+  if (typeof value !== 'string') return fallback ?? null;
+  const cleaned = Array.from(value)
+    .map((char) => {
+      const code = char.charCodeAt(0);
+      return code < 32 || code === 127 ? ' ' : char;
+    })
+    .join('')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\bBearer\s+[A-Za-z0-9._-]+/gi, '')
+    .replace(/\b(?:sk|hf|ghp|github_pat|pk|rk)[_-][A-Za-z0-9_-]+/g, '')
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return fallback ?? null;
+  return cleaned.length > 80 ? `${cleaned.slice(0, 79)}…` : cleaned;
+}
+
+function humanizeToolName(toolName: string): string {
+  const words = toolName
+    .replace(/[^a-zA-Z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase());
+  return words.length ? words.join(' ') : 'Tool';
+}
+
+function normalizeProgress(raw: unknown): AgentOperationProgress | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const candidate = raw as { current?: unknown; total?: unknown; unit?: unknown };
+  const current = candidate.current;
+  const total = candidate.total;
+  if (
+    typeof current !== 'number' ||
+    typeof total !== 'number' ||
+    !Number.isFinite(current) ||
+    !Number.isFinite(total) ||
+    !Number.isInteger(current) ||
+    !Number.isInteger(total) ||
+    current < 0 ||
+    total <= 0 ||
+    current > total
+  ) {
+    return undefined;
+  }
+  const unit = typeof candidate.unit === 'string' ? sanitizeDisplayText(candidate.unit) : null;
+  return { current, total, ...(unit ? { unit } : {}) };
+}
+
+export function formatAgentProgress(progress: AgentOperationProgress): string {
+  const unit = progress.unit ? ` ${progress.unit}` : '';
+  return `${progress.current.toLocaleString('en-US')} of ${progress.total.toLocaleString('en-US')}${unit}`;
+}
+
+function deriveState(state: AgentActivityState): AgentActivityState {
+  const activeOperation = state.activeTools.at(-1) ?? null;
+  const operationStatus: AgentOperationStatus = activeOperation
+    ? 'running'
+    : state.lifecycle === 'FAILED' || state.lifecycle === 'INTERRUPTED'
+      ? 'failed'
+      : state.lifecycle === 'CANCELLED'
+        ? 'cancelled'
+        : state.lifecycle === 'COMPLETED'
+          ? 'completed'
+          : state.isAgentRunning
+            ? 'running'
+            : 'idle';
+  const connectionState: AgentConnectionState =
+    state.lifecycle === 'RECONNECTING'
+      ? 'reconnecting'
+      : state.lifecycle === 'INTERRUPTED'
+        ? 'interrupted'
+        : state.lifecycle === 'REQUEST_RECEIVED'
+          ? 'connecting'
+          : state.lifecycle === 'IDLE'
+            ? 'idle'
+            : state.lifecycle === 'COMPLETED' ||
+                state.lifecycle === 'CANCELLED' ||
+                state.lifecycle === 'FAILED'
+              ? 'closed'
+              : 'connected';
+  return {
+    ...state,
+    activeOperation,
+    activeOperationId: activeOperation?.toolId ?? null,
+    activeProgress: activeOperation?.progress ?? null,
+    operationStatus,
+    connectionState,
+  };
+}
 
 export function createAgentActivityState(conversationId: string | null = null): AgentActivityState {
-  return {
+  return deriveState({
     activeStatus: null,
+    activeStatusState: null,
     statusHistory: [],
     activeTools: [],
     completedTools: [],
     failedTools: [],
+    activeOperationId: null,
+    activeOperation: null,
+    activeProgress: null,
+    operationStatus: 'idle',
     currentPhase: null,
     isAgentRunning: false,
     isStreamingResponse: false,
@@ -102,6 +220,7 @@ export function createAgentActivityState(conversationId: string | null = null): 
     executionCompletedAt: null,
     activityDisplayMode: 'pill',
     lifecycle: 'IDLE',
+    connectionState: 'idle',
     runId: null,
     conversationId,
     lastEventId: null,
@@ -111,7 +230,7 @@ export function createAgentActivityState(conversationId: string | null = null): 
     expanded: false,
     errorMessage: null,
     reconnectAttempt: 0,
-  };
+  });
 }
 
 export function beginAgentRequest(
@@ -119,24 +238,15 @@ export function beginAgentRequest(
   conversationId: string | null = null,
 ): AgentActivityState {
   const startedAt = new Date().toISOString();
-  const initial: AgentActivityItem = {
-    id: 'local-request-received',
-    kind: 'status',
-    phase: 'understand',
-    state: 'running',
-    text: 'Understanding your request...',
-    timestamp: startedAt,
-    sequence: 0,
-  };
-  return {
+  // No local placeholder activity is seeded here. The first visible narration is
+  // always produced by a real backend status/tool event.
+  return deriveState({
     ...createAgentActivityState(conversationId ?? state.conversationId),
-    activeStatus: initial.text,
-    statusHistory: [initial],
-    currentPhase: 'understand',
     isAgentRunning: true,
     lifecycle: 'REQUEST_RECEIVED',
+    connectionState: 'connecting',
     executionStartedAt: startedAt,
-  };
+  });
 }
 
 export function markReconnecting(state: AgentActivityState): AgentActivityState {
@@ -146,13 +256,14 @@ export function markReconnecting(state: AgentActivityState): AgentActivityState 
     state.lifecycle === 'FAILED'
   )
     return state;
-  return {
+  return deriveState({
     ...state,
     lifecycle: 'RECONNECTING',
     isAgentRunning: true,
     reconnectAttempt: state.reconnectAttempt + 1,
-    activeStatus: 'Reconnecting...',
-  };
+    activeStatus: state.activeStatus ?? 'Reconnecting...',
+    activeStatusState: null,
+  });
 }
 
 export function markInterrupted(
@@ -160,45 +271,68 @@ export function markInterrupted(
   message = 'Connection interrupted. Please retry.',
 ): AgentActivityState {
   if (state.lifecycle === 'COMPLETED' || state.lifecycle === 'CANCELLED') return state;
-  return {
-    ...state,
+  const timestamp = new Date().toISOString();
+  const settled = settleRunningActivity(state, 'failed', timestamp, 'interrupted');
+  return deriveState({
+    ...settled,
     lifecycle: 'INTERRUPTED',
     isAgentRunning: false,
     isStreamingResponse: false,
-    executionCompletedAt: state.executionCompletedAt ?? new Date().toISOString(),
-    activeStatus: 'Stopped',
+    executionCompletedAt: state.executionCompletedAt ?? timestamp,
+    activeStatus: 'Connection interrupted',
+    activeStatusState: 'failed',
+    activeOperationId: null,
+    activeProgress: null,
     errorMessage: message,
-  };
+  });
+}
+
+export function settlePersistedActivity(state: AgentActivityState): AgentActivityState {
+  const timestamp = state.executionCompletedAt ?? new Date().toISOString();
+  if (state.lifecycle === 'CANCELLED') {
+    return deriveState({
+      ...settleRunningActivity(state, 'cancelled', timestamp),
+      lifecycle: 'CANCELLED',
+      isAgentRunning: false,
+      isStreamingResponse: false,
+      isCancelled: true,
+      executionCompletedAt: timestamp,
+    });
+  }
+  if (state.lifecycle === 'FAILED' || state.lifecycle === 'INTERRUPTED') {
+    return deriveState({
+      ...settleRunningActivity(state, 'failed', timestamp),
+      lifecycle: state.lifecycle,
+      isAgentRunning: false,
+      isStreamingResponse: false,
+      executionCompletedAt: timestamp,
+    });
+  }
+  return deriveState({
+    ...settleRunningActivity(state, 'completed', timestamp),
+    lifecycle: 'COMPLETED',
+    isAgentRunning: false,
+    isStreamingResponse: false,
+    isCancelled: false,
+    activeStatus: null,
+    activeStatusState: null,
+    executionCompletedAt: timestamp,
+    errorMessage: null,
+  });
 }
 
 export function setActivityDisplayMode(
   state: AgentActivityState,
   mode: AgentActivityDisplayMode,
 ): AgentActivityState {
-  return { ...state, activityDisplayMode: mode };
+  return deriveState({ ...state, activityDisplayMode: mode });
 }
 
 export function setActivityExpanded(
   state: AgentActivityState,
   expanded: boolean,
 ): AgentActivityState {
-  return { ...state, expanded };
-}
-
-function sanitizeDisplayText(value: unknown, fallback = 'Working on your request...'): string {
-  if (typeof value !== 'string') return fallback;
-  const cleaned = Array.from(value)
-    .map((char) => {
-      const code = char.charCodeAt(0);
-      return code < 32 || code === 127 ? ' ' : char;
-    })
-    .join('')
-    .replace(/https?:\/\/\S+/gi, '')
-    .replace(/\b(?:sk|hf|ghp|github_pat)_[A-Za-z0-9_]+/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!cleaned) return fallback;
-  return cleaned.length > 80 ? `${cleaned.slice(0, 79)}…` : cleaned;
+  return deriveState({ ...state, expanded });
 }
 
 function eventTimestamp(event: AgentStreamEnvelope): string {
@@ -220,11 +354,17 @@ function sortItems(items: AgentActivityItem[]): AgentActivityItem[] {
   });
 }
 
+function capItems(items: AgentActivityItem[]): AgentActivityItem[] {
+  const sorted = sortItems(items);
+  return sorted.length > MAX_STATUS_ITEMS ? sorted.slice(-MAX_STATUS_ITEMS) : sorted;
+}
+
 function upsertToolItem(state: AgentActivityState, item: AgentActivityItem): AgentActivityState {
   const existing = [...state.activeTools, ...state.completedTools, ...state.failedTools].find(
     (tool) => tool.toolId === item.toolId,
   );
   if (existing && (existing.sequence ?? 0) > (item.sequence ?? 0)) return state;
+  if (existing && existing.state !== 'running' && item.state === 'running') return state;
   const activeTools = state.activeTools.filter((tool) => tool.toolId !== item.toolId);
   const completedTools = state.completedTools.filter((tool) => tool.toolId !== item.toolId);
   const failedTools = state.failedTools.filter((tool) => tool.toolId !== item.toolId);
@@ -233,9 +373,46 @@ function upsertToolItem(state: AgentActivityState, item: AgentActivityItem): Age
   else completedTools.push(item);
   return {
     ...state,
-    activeTools: sortItems(activeTools),
-    completedTools: sortItems(completedTools),
-    failedTools: sortItems(failedTools),
+    activeTools: sortItems(activeTools).slice(-MAX_TOOL_ITEMS),
+    completedTools: sortItems(completedTools).slice(-MAX_TOOL_ITEMS),
+    failedTools: sortItems(failedTools).slice(-MAX_TOOL_ITEMS),
+  };
+}
+
+function settleRunningActivity(
+  state: AgentActivityState,
+  terminal: 'completed' | 'failed' | 'cancelled',
+  timestamp: string,
+  suffix?: string,
+): AgentActivityState {
+  const statusHistory = state.statusHistory.map((item) =>
+    item.state === 'running' || item.state === 'pending'
+      ? { ...item, state: terminal, text: item.text.replace(/\.\.\.$/, '') }
+      : item,
+  );
+  const activeTools = state.activeTools;
+  if (!activeTools.length) {
+    return { ...state, statusHistory };
+  }
+  const settledTools = activeTools.map((item) => ({
+    ...item,
+    state: terminal,
+    text: suffix
+      ? `${item.displayName ?? item.text.replace(/\.\.\.$/, '')} ${suffix}`
+      : item.text.replace(/\.\.\.$/, ''),
+    timestamp: item.timestamp || timestamp,
+  }));
+  return {
+    ...state,
+    statusHistory,
+    activeTools: [],
+    ...(terminal === 'completed'
+      ? {
+          completedTools: sortItems([...state.completedTools, ...settledTools]).slice(
+            -MAX_TOOL_ITEMS,
+          ),
+        }
+      : { failedTools: sortItems([...state.failedTools, ...settledTools]).slice(-MAX_TOOL_ITEMS) }),
   };
 }
 
@@ -259,60 +436,92 @@ function appendStatusItem(state: AgentActivityState, item: AgentActivityItem): A
       (entry.kind === 'status' &&
         entry.phase === item.phase &&
         entry.text === item.text &&
-        entry.state === item.state),
+        entry.state === item.state &&
+        (entry.sequence === item.sequence || item.sequence === undefined)),
   );
   if (exists) return state;
-  return { ...state, statusHistory: sortItems([...state.statusHistory, item]) };
+  return { ...state, statusHistory: capItems([...state.statusHistory, item]) };
 }
 
-export function applyAgentEvent(
-  inputState: AgentActivityState,
-  rawEvent: unknown,
+function updateActiveTool(
+  state: AgentActivityState,
+  operationId: string,
+  patch: Partial<AgentActivityItem>,
 ): AgentActivityState {
-  if (!rawEvent || typeof rawEvent !== 'object') return inputState;
-  const event = rawEvent as AgentStreamEnvelope;
-  if (typeof event.type !== 'string') return inputState;
+  const activeTools = state.activeTools.map((tool) =>
+    tool.toolId === operationId ? { ...tool, ...patch } : tool,
+  );
+  return { ...state, activeTools };
+}
+
+function applyAgentEventInner(
+  inputState: AgentActivityState,
+  event: AgentStreamEnvelope,
+): AgentActivityState {
   const eventId = typeof event.event_id === 'string' ? event.event_id : undefined;
   if (eventId && inputState.seenEventIds.includes(eventId)) return inputState;
 
+  const eventRunId = typeof event.runId === 'string' && event.runId ? event.runId : undefined;
+  if (eventRunId && inputState.runId && eventRunId !== inputState.runId) return inputState;
+
+  const sequence =
+    typeof event.sequence === 'number' && Number.isFinite(event.sequence)
+      ? event.sequence
+      : undefined;
+  if (sequence !== undefined && inputState.lastSequence > 0 && sequence < inputState.lastSequence) {
+    return inputState;
+  }
+
   const timestamp = eventTimestamp(event);
-  const sequence = typeof event.sequence === 'number' ? event.sequence : undefined;
-  const runId = typeof event.runId === 'string' ? event.runId : inputState.runId;
   const conversationId =
     typeof event.conversationId === 'string' ? event.conversationId : inputState.conversationId;
-  let state = withSeenEvent({ ...inputState, runId, conversationId }, event);
+  let state = withSeenEvent(
+    {
+      ...inputState,
+      runId: eventRunId ?? inputState.runId,
+      conversationId,
+      reconnectAttempt: eventRunId
+        ? Math.min(inputState.reconnectAttempt, 0)
+        : inputState.reconnectAttempt,
+    },
+    event,
+  );
 
   switch (event.type) {
     case 'run_started': {
-      if (state.isAgentRunning) return state;
+      if (state.isAgentRunning && state.lifecycle !== 'REQUEST_RECEIVED') return state;
       return {
         ...state,
-        lifecycle: state.lifecycle === 'IDLE' ? 'REQUEST_RECEIVED' : state.lifecycle,
+        lifecycle:
+          state.lifecycle === 'IDLE' || state.lifecycle === 'REQUEST_RECEIVED'
+            ? 'AGENT_RUNNING'
+            : state.lifecycle,
         isAgentRunning: true,
+        connectionState: 'connected',
         executionStartedAt: state.executionStartedAt ?? timestamp,
       };
     }
     case 'status': {
-      const latestStatusSequence = state.statusHistory
-        .filter((entry) => entry.kind === 'status' && typeof entry.sequence === 'number')
-        .reduce((max, entry) => Math.max(max, entry.sequence ?? 0), -1);
-      if (
-        typeof sequence === 'number' &&
-        latestStatusSequence >= 0 &&
-        sequence < latestStatusSequence
-      ) {
-        return state;
-      }
       const statusState = (
         ['pending', 'running', 'completed', 'failed', 'cancelled'] as const
       ).includes(event.state as never)
         ? (event.state as AgentActivityItem['state'])
         : 'running';
-      const phase = typeof event.phase === 'string' ? event.phase : 'execute';
+      const phase = typeof event.phase === 'string' && event.phase ? event.phase : 'execute';
       const text = sanitizeDisplayText(
         event.text,
-        statusState === 'completed' ? 'Completed' : 'Working on your request...',
+        statusState === 'completed' ? 'Operation complete' : undefined,
       );
+      if (!text) return state;
+      const operationId =
+        typeof event.operation_id === 'string' && event.operation_id
+          ? event.operation_id
+          : typeof event.toolCallId === 'string' && event.toolCallId
+            ? event.toolCallId
+            : typeof event.tool_id === 'string' && event.tool_id
+              ? event.tool_id
+              : undefined;
+      const progress = normalizeProgress(event.progress);
       const id = eventId ?? `status-${phase}-${text}-${sequence ?? timestamp}`;
       const item: AgentActivityItem = {
         id,
@@ -323,64 +532,117 @@ export function applyAgentEvent(
         text,
         timestamp,
         sequence,
-        ...(typeof event.toolCallId === 'string' ? { toolId: event.toolCallId } : {}),
+        ...(operationId ? { toolId: operationId } : {}),
+        ...(progress ? { progress } : {}),
       };
+      if (statusState === 'running' || statusState === 'pending') {
+        state = {
+          ...state,
+          statusHistory: state.statusHistory.map((entry) =>
+            entry.kind === 'status' &&
+            entry.state === 'running' &&
+            entry.id !== item.id &&
+            (!operationId || entry.toolId !== operationId)
+              ? { ...entry, state: 'completed', text: entry.text.replace(/\.\.\.$/, '') }
+              : entry,
+          ),
+        };
+      }
       state = appendStatusItem(state, item);
+
+      if (operationId && state.activeTools.some((tool) => tool.toolId === operationId)) {
+        state = updateActiveTool(state, operationId, {
+          phase,
+          text,
+          ...(progress ? { progress } : {}),
+        });
+      }
+
       if (statusState === 'cancelled') {
+        state = settleRunningActivity(state, 'cancelled', timestamp);
         return {
           ...state,
           currentPhase: phase,
           activeStatus: text,
+          activeStatusState: 'cancelled',
           isAgentRunning: false,
           isStreamingResponse: false,
           isCancelled: true,
           executionCompletedAt: state.executionCompletedAt ?? timestamp,
           lifecycle: 'CANCELLED',
+          activeOperationId: null,
+          activeProgress: null,
           errorMessage: null,
         };
       }
       if (statusState === 'failed') {
+        // A failed tool status is part of a still-running agent turn. Only an
+        // agent-level failed status (without an operation id) terminates the run.
+        if (operationId) {
+          return {
+            ...state,
+            currentPhase: phase,
+            activeStatus: text,
+            activeStatusState: 'failed',
+            lifecycle: 'TOOL_FAILED',
+            activeOperationId: null,
+            activeProgress: progress ?? null,
+          };
+        }
+        state = settleRunningActivity(state, 'failed', timestamp);
         return {
           ...state,
           currentPhase: phase,
           activeStatus: text,
+          activeStatusState: 'failed',
           isAgentRunning: false,
           isStreamingResponse: false,
           isCancelled: false,
           executionCompletedAt: state.executionCompletedAt ?? timestamp,
           lifecycle: 'FAILED',
+          activeOperationId: null,
+          activeProgress: null,
           errorMessage: state.errorMessage ?? text,
         };
       }
-      const isTerminal =
+      if (
         state.lifecycle === 'COMPLETED' ||
         state.lifecycle === 'CANCELLED' ||
-        state.lifecycle === 'FAILED';
-      if (isTerminal) return state;
+        state.lifecycle === 'FAILED'
+      ) {
+        return state;
+      }
       const running = statusState === 'running' || statusState === 'pending';
       return {
         ...state,
         currentPhase: phase,
-        activeStatus: text,
-        isAgentRunning: running ? true : state.isAgentRunning,
+        activeStatus: statusState === 'pending' ? state.activeStatus : text,
+        activeStatusState: statusState === 'pending' ? state.activeStatusState : statusState,
+        activeOperationId: running ? (operationId ?? null) : null,
+        activeProgress: running ? (progress ?? null) : null,
         executionStartedAt: state.executionStartedAt ?? timestamp,
         lifecycle:
-          statusState === 'completed' && phase !== 'respond'
+          statusState === 'completed'
             ? 'TOOL_COMPLETED'
             : running
               ? state.activeTools.length > 0
                 ? 'TOOL_EXECUTION'
-                : 'AGENT_RUNNING'
+                : phase === 'respond' && state.isStreamingResponse
+                  ? 'CONTENT_STREAMING'
+                  : 'AGENT_RUNNING'
               : state.lifecycle,
+        connectionState: 'connected',
       };
     }
     case 'tool': {
-      const toolId =
-        typeof event.tool_id === 'string'
-          ? event.tool_id
-          : typeof event.toolCallId === 'string'
-            ? event.toolCallId
-            : (eventId ?? `tool-${timestamp}`);
+      const operationId =
+        typeof event.operation_id === 'string' && event.operation_id
+          ? event.operation_id
+          : typeof event.tool_id === 'string' && event.tool_id
+            ? event.tool_id
+            : typeof event.toolCallId === 'string' && event.toolCallId
+              ? event.toolCallId
+              : (eventId ?? `tool-${timestamp}`);
       const toolName =
         typeof event.tool_name === 'string'
           ? event.tool_name
@@ -389,35 +651,39 @@ export function applyAgentEvent(
             : typeof event.name === 'string'
               ? event.name
               : 'tool';
-      const displayName = sanitizeDisplayText(
-        event.display_name,
-        toolName.replace(/_/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase()),
-      );
+      const displayName =
+        sanitizeDisplayText(event.display_name, humanizeToolName(toolName)) ??
+        humanizeToolName(toolName);
       const toolState = (
         ['pending', 'running', 'completed', 'failed', 'cancelled'] as const
       ).includes(event.state as never)
         ? (event.state as AgentActivityItem['state'])
         : 'running';
+      const text =
+        sanitizeDisplayText(event.text) ??
+        (toolState === 'running' || toolState === 'pending'
+          ? `${displayName}...`
+          : toolState === 'completed'
+            ? `${displayName} completed`
+            : toolState === 'cancelled'
+              ? `${displayName} cancelled`
+              : `${displayName} failed`);
+      const phase = typeof event.phase === 'string' && event.phase ? event.phase : 'execute';
+      const existingTool = [
+        ...state.activeTools,
+        ...state.completedTools,
+        ...state.failedTools,
+      ].find((tool) => tool.toolId === operationId);
       const item: AgentActivityItem = {
-        id: toolId,
+        id: operationId,
         kind: 'tool',
         eventId,
-        phase:
-          typeof event.phase === 'string'
-            ? event.phase
-            : toolState === 'running'
-              ? 'execute'
-              : 'execute',
+        phase,
         state: toolState,
-        text:
-          toolState === 'running'
-            ? `${displayName}...`
-            : toolState === 'completed'
-              ? `${displayName} completed`
-              : `${displayName} failed`,
-        timestamp,
-        sequence,
-        toolId,
+        text,
+        timestamp: existingTool?.timestamp ?? timestamp,
+        sequence: existingTool?.sequence ?? sequence,
+        toolId: operationId,
         toolName,
         displayName,
         ...(typeof event.duration_ms === 'number'
@@ -430,27 +696,35 @@ export function applyAgentEvent(
       const running = toolState === 'running' || toolState === 'pending';
       return {
         ...state,
-        activeStatus: running
-          ? `${displayName}...`
-          : toolState === 'completed'
-            ? `${displayName} completed`
-            : `${displayName} failed`,
-        currentPhase: item.phase,
-        isAgentRunning: true,
+        activeStatus: item.text,
+        activeStatusState: toolState,
+        currentPhase: phase,
+        isAgentRunning: state.isAgentRunning || running || state.lifecycle !== 'IDLE',
         executionStartedAt: state.executionStartedAt ?? timestamp,
-        lifecycle: running ? 'TOOL_EXECUTION' : 'TOOL_COMPLETED',
+        lifecycle: running
+          ? 'TOOL_EXECUTION'
+          : toolState === 'cancelled'
+            ? 'TOOL_FAILED'
+            : toolState === 'failed'
+              ? 'TOOL_FAILED'
+              : 'TOOL_COMPLETED',
+        activeOperationId: running ? operationId : null,
+        activeProgress: null,
+        connectionState: 'connected',
       };
     }
     case 'content': {
-      const next = {
+      return {
         ...state,
         sawContentEvents: true,
         isStreamingResponse: true,
         isAgentRunning: true,
         executionStartedAt: state.executionStartedAt ?? timestamp,
-        lifecycle: 'CONTENT_STREAMING' as const,
+        lifecycle: 'CONTENT_STREAMING',
+        connectionState: 'connected',
+        activeOperationId: null,
+        activeProgress: null,
       };
-      return next;
     }
     case 'assistant_delta': {
       if (state.sawContentEvents) return state;
@@ -462,78 +736,89 @@ export function applyAgentEvent(
         lifecycle: 'CONTENT_STREAMING',
       };
     }
-    case 'done': {
-      return {
-        ...state,
-        activeStatus: null,
-        isAgentRunning: false,
-        isStreamingResponse: false,
-        isCancelled: false,
-        executionCompletedAt: timestamp,
-        lifecycle: 'COMPLETED',
-        errorMessage: null,
-      };
-    }
+    case 'done':
     case 'assistant_completed': {
       if (state.lifecycle === 'COMPLETED') return state;
+      state = settleRunningActivity(state, 'completed', timestamp);
       return {
         ...state,
         activeStatus: null,
+        activeStatusState: null,
         isAgentRunning: false,
         isStreamingResponse: false,
         isCancelled: false,
         executionCompletedAt: timestamp,
         lifecycle: 'COMPLETED',
+        activeOperationId: null,
+        activeProgress: null,
         errorMessage: null,
       };
     }
     case 'run_cancelled': {
+      state = settleRunningActivity(state, 'cancelled', timestamp);
       return {
         ...state,
         activeStatus: 'Stopped',
+        activeStatusState: 'cancelled',
         isAgentRunning: false,
         isStreamingResponse: false,
         isCancelled: true,
         executionCompletedAt: timestamp,
         lifecycle: 'CANCELLED',
+        activeOperationId: null,
+        activeProgress: null,
         errorMessage: null,
       };
     }
     case 'run_failed': {
-      const message = sanitizeDisplayText(event.error ?? 'The operation could not be completed.');
+      const message =
+        sanitizeDisplayText(
+          event.error ?? event.message,
+          'The operation could not be completed.',
+        ) ?? 'The operation could not be completed.';
+      state = settleRunningActivity(state, 'failed', timestamp);
       return {
         ...state,
         activeStatus: 'Unable to complete the request',
+        activeStatusState: 'failed',
         isAgentRunning: false,
         isStreamingResponse: false,
         isCancelled: false,
         executionCompletedAt: timestamp,
         lifecycle: 'FAILED',
+        activeOperationId: null,
+        activeProgress: null,
         errorMessage: message,
       };
     }
     case 'error': {
-      const message = sanitizeDisplayText(
-        event.message ?? event.error ?? 'The operation could not be completed.',
-      );
+      const message =
+        sanitizeDisplayText(
+          event.message ?? event.error,
+          'The operation could not be completed.',
+        ) ?? 'The operation could not be completed.';
+      state = settleRunningActivity(state, 'failed', timestamp);
       return {
         ...state,
         activeStatus: 'Unable to complete the request',
+        activeStatusState: 'failed',
         isAgentRunning: false,
         isStreamingResponse: false,
         isCancelled: false,
         executionCompletedAt: timestamp,
         lifecycle: 'FAILED',
+        activeOperationId: null,
+        activeProgress: null,
         errorMessage: message,
       };
     }
     case 'progress': {
       const label = sanitizeDisplayText(event.label);
+      if (!label) return state;
       if (state.sawContentEvents) return state;
       if (
         state.statusHistory.some(
-          (entry) =>
-            entry.kind === 'status' && entry.text === label && entry.phase !== 'understand',
+          (entry) => entry.kind === 'status' && entry.text === label && entry.state === 'completed',
         )
       )
         return state;
@@ -551,9 +836,11 @@ export function applyAgentEvent(
       return {
         ...state,
         activeStatus: label,
+        activeStatusState: 'running',
         isAgentRunning: true,
         executionStartedAt: state.executionStartedAt ?? timestamp,
         lifecycle: state.activeTools.length > 0 ? 'TOOL_EXECUTION' : 'AGENT_RUNNING',
+        connectionState: 'connected',
       };
     }
     case 'tool_call_started': {
@@ -574,29 +861,29 @@ export function applyAgentEvent(
       ) {
         return state;
       }
-      const toolId = legacyToolId;
       const toolName = typeof event.name === 'string' ? event.name : 'tool';
-      const displayName = toolName
-        .replace(/_/g, ' ')
-        .replace(/\b\w/g, (char) => char.toUpperCase());
+      const displayName = humanizeToolName(toolName);
+      const text = `${displayName}...`;
       return {
         ...state,
         isAgentRunning: true,
         executionStartedAt: state.executionStartedAt ?? timestamp,
         lifecycle: 'TOOL_EXECUTION',
-        activeStatus: `${displayName}...`,
+        activeStatus: text,
+        activeStatusState: 'running',
+        activeOperationId: legacyToolId,
         activeTools: sortItems([
           ...state.activeTools,
           {
-            id: toolId,
+            id: legacyToolId,
             kind: 'tool',
             eventId,
             phase: 'execute',
             state: 'running',
-            text: `${displayName}...`,
+            text,
             timestamp,
             sequence,
-            toolId,
+            toolId: legacyToolId,
             toolName,
             displayName,
           },
@@ -615,19 +902,18 @@ export function applyAgentEvent(
         state.completedTools.find((tool) => tool.toolId === toolId) ??
         state.failedTools.find((tool) => tool.toolId === toolId);
       const toolName = typeof event.name === 'string' ? event.name : (existing?.toolName ?? 'tool');
-      const displayName =
-        existing?.displayName ??
-        toolName.replace(/_/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase());
+      const displayName = existing?.displayName ?? humanizeToolName(toolName);
       const success = event.success !== false;
+      const text = success ? `${displayName} complete` : `${displayName} failed`;
       const item: AgentActivityItem = {
         id: toolId || eventId || `tool-${timestamp}`,
         kind: 'tool',
         eventId,
         phase: existing?.phase ?? 'execute',
         state: success ? 'completed' : 'failed',
-        text: success ? `${displayName} completed` : `${displayName} failed`,
-        timestamp,
-        sequence,
+        text,
+        timestamp: existing?.timestamp ?? timestamp,
+        sequence: existing?.sequence ?? sequence,
         toolId: toolId || undefined,
         toolName,
         displayName,
@@ -636,13 +922,80 @@ export function applyAgentEvent(
       state = upsertToolItem(state, item);
       return {
         ...state,
-        isAgentRunning: true,
-        lifecycle: 'TOOL_COMPLETED',
+        activeStatus: text,
+        activeStatusState: success ? 'completed' : 'failed',
+        isAgentRunning: state.isAgentRunning || success,
+        lifecycle: success ? 'TOOL_COMPLETED' : 'TOOL_FAILED',
+        activeOperationId: null,
+        activeProgress: null,
       };
     }
     default:
       return state;
   }
+}
+
+function logActivityDev(
+  event: AgentStreamEnvelope,
+  before: AgentActivityState,
+  after: AgentActivityState,
+): void {
+  if (typeof process === 'undefined' || process.env?.NODE_ENV !== 'development') return;
+  if (typeof console === 'undefined') return;
+  if (before === after) return;
+  // eslint-disable-next-line no-console
+  console.debug('[agent-activity] event applied', {
+    source: 'frontend.reducer',
+    runId: event.runId ?? before.runId,
+    eventId: event.event_id ?? null,
+    operationId:
+      event.operation_id ?? event.tool_id ?? event.toolCallId ?? after.activeOperationId ?? null,
+    eventType: event.type,
+    sequence: event.sequence ?? null,
+    timestamp: event.timestamp ?? null,
+    from: before.lifecycle,
+    to: after.lifecycle,
+    state: after.lifecycle,
+    activeStatus: after.activeStatus,
+  });
+}
+
+function assertRunningStatusHasExecutionTrace(event: AgentStreamEnvelope): void {
+  if (typeof process === 'undefined' || process.env?.NODE_ENV !== 'development') return;
+  if (event.type !== 'status' || (event.state && event.state !== 'running')) return;
+  const hasExecution =
+    Boolean(event.event_id) &&
+    Boolean(
+      event.operation_id ||
+      event.toolCallId ||
+      event.tool_id ||
+      event.phase === 'model' ||
+      event.phase === 'respond',
+    );
+  if (!hasExecution && typeof console !== 'undefined' && typeof console.warn === 'function') {
+    console.warn('[agent-activity] Running narration without a valid execution event', {
+      type: event.type,
+      eventId: event.event_id ?? null,
+      operationId: event.operation_id ?? null,
+      phase: event.phase ?? null,
+      text: event.text ?? null,
+    });
+  }
+}
+
+export function applyAgentEvent(
+  inputState: AgentActivityState,
+  rawEvent: unknown,
+): AgentActivityState {
+  if (!rawEvent || typeof rawEvent !== 'object') return inputState;
+  const event = rawEvent as AgentStreamEnvelope;
+  if (typeof event.type !== 'string') return inputState;
+  assertRunningStatusHasExecutionTrace(event);
+  const next = applyAgentEventInner(inputState, event);
+  if (next === inputState) return inputState;
+  const derived = deriveState(next);
+  logActivityDev(event, inputState, derived);
+  return derived;
 }
 
 export function formatActivityDuration(
@@ -675,9 +1028,9 @@ export function activityItemsForDisplay(state: AgentActivityState): AgentActivit
 export function isComplexAgentActivity(state: AgentActivityState): boolean {
   const totalTools =
     state.activeTools.length + state.completedTools.length + state.failedTools.length;
-  if (totalTools > 1) return true;
+  if (totalTools > 0) return true;
   return state.statusHistory.some((item) =>
-    ['compare', 'file', 'analyze', 'read', 'memory'].includes(item.phase),
+    ['compare', 'file', 'analyze', 'read', 'memory', 'retrieve', 'search'].includes(item.phase),
   );
 }
 

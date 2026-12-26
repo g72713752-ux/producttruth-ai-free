@@ -20,6 +20,13 @@ export interface AgentExecutedToolEvent {
 }
 
 export type AgentStatusState = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
+
+export interface AgentOperationProgress {
+  message?: string;
+  current?: number;
+  total?: number;
+  unit?: string;
+}
 export type AgentEventType = 'status' | 'tool' | 'content' | 'done' | 'error';
 
 export interface AgentStatusEvent {
@@ -33,6 +40,8 @@ export interface AgentStatusEvent {
   timestamp: string;
   sequence?: number;
   toolCallId?: string;
+  operation_id?: string;
+  progress?: AgentOperationProgress;
 }
 
 export interface AgentToolEvent {
@@ -41,8 +50,11 @@ export interface AgentToolEvent {
   runId: string;
   conversationId: string;
   tool_id: string;
+  operation_id?: string;
   tool_name: string;
   display_name: string;
+  phase?: string;
+  text?: string;
   state: 'running' | 'completed' | 'failed' | 'cancelled';
   timestamp: string;
   sequence?: number;
@@ -149,6 +161,8 @@ export interface ToolExecutionContext {
   allowedOrigins?: string[];
   currentProductIds?: string[];
   currentQuestion?: string;
+  operationId?: string;
+  reportProgress?: (progress: AgentOperationProgress) => void;
 }
 
 export interface RegisteredAgentTool {

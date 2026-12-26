@@ -9,15 +9,25 @@ export interface ToolStatusMetadata {
 }
 
 export const MAX_STATUS_TEXT_LENGTH = 50;
-const FALLBACK_STATUS = 'Working on your request...';
+const FALLBACK_STATUS = 'Operation update';
+
+function humanizeToolName(toolName: string): string {
+  const words = toolName
+    .replace(/[^a-zA-Z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase());
+  return words.length ? words.join(' ') : 'Tool Operation';
+}
 
 const TOOL_STATUS: Record<string, ToolStatusMetadata> = {
   evidence: {
     phase: 'retrieve',
-    label: 'Reading relevant reviews...',
+    label: 'Reading collected reviews...',
     displayName: 'Evidence Retrieval',
-    completedText: 'Evidence retrieved',
-    failedText: 'Evidence retrieval failed',
+    completedText: 'Review evidence loaded',
+    failedText: 'Review evidence loading failed',
   },
   session_search: {
     phase: 'search',
@@ -28,42 +38,70 @@ const TOOL_STATUS: Record<string, ToolStatusMetadata> = {
   },
   memory: {
     phase: 'memory',
-    label: 'Updating your preferences...',
-    displayName: 'Memory Update',
-    completedText: 'Preference updated',
+    label: 'Saving your preference...',
+    displayName: 'Preference Update',
+    completedText: 'Preference saved',
     failedText: 'Preference update failed',
   },
   list_products: {
     phase: 'retrieve',
-    label: 'Checking your workspace...',
-    displayName: 'Workspace Check',
-    completedText: 'Workspace checked',
-    failedText: 'Workspace check failed',
+    label: 'Loading your product catalog...',
+    displayName: 'Product Catalog',
+    completedText: 'Product catalog loaded',
+    failedText: 'Product catalog failed',
   },
   analyze_product: {
     phase: 'analyze',
-    label: 'Analyzing the product...',
+    label: 'Analyzing product information...',
+    displayName: 'Product Analysis',
+    completedText: 'Product analysis complete',
+    failedText: 'Product analysis failed',
+  },
+  product_analyzer: {
+    phase: 'analyze',
+    label: 'Analyzing product information...',
     displayName: 'Product Analysis',
     completedText: 'Product analysis complete',
     failedText: 'Product analysis failed',
   },
   search_evidence: {
     phase: 'retrieve',
-    label: 'Checking review evidence...',
-    displayName: 'Evidence Search',
-    completedText: 'Evidence checked',
-    failedText: 'Evidence check failed',
+    label: 'Extracting customer reviews...',
+    displayName: 'Review Search',
+    completedText: 'Customer reviews extracted',
+    failedText: 'Review search failed',
+  },
+  review_extractor: {
+    phase: 'retrieve',
+    label: 'Extracting customer reviews...',
+    displayName: 'Review Extraction',
+    completedText: 'Customer reviews extracted',
+    failedText: 'Review extraction failed',
   },
   compare_products: {
     phase: 'compare',
-    label: 'Comparing products...',
+    label: 'Comparing available products...',
+    displayName: 'Product Comparison',
+    completedText: 'Comparison complete',
+    failedText: 'Comparison failed',
+  },
+  comparison_engine: {
+    phase: 'compare',
+    label: 'Comparing available products...',
     displayName: 'Product Comparison',
     completedText: 'Comparison complete',
     failedText: 'Comparison failed',
   },
   search_products: {
     phase: 'search',
-    label: 'Searching for products...',
+    label: 'Searching product listings...',
+    displayName: 'Product Search',
+    completedText: 'Product search complete',
+    failedText: 'Product search failed',
+  },
+  browser_search: {
+    phase: 'search',
+    label: 'Searching product listings...',
     displayName: 'Product Search',
     completedText: 'Product search complete',
     failedText: 'Product search failed',
@@ -72,38 +110,86 @@ const TOOL_STATUS: Record<string, ToolStatusMetadata> = {
     phase: 'search',
     label: 'Searching the web...',
     displayName: 'Web Search',
-    completedText: 'Search completed',
-    failedText: 'Search failed',
+    completedText: 'Web search complete',
+    failedText: 'Web search failed',
   },
   browser_exec: {
     phase: 'read',
-    label: 'Reading relevant websites...',
+    label: 'Opening relevant websites...',
     displayName: 'Web Browsing',
-    completedText: 'Sources read',
-    failedText: 'Browsing failed',
+    completedText: 'Web pages reviewed',
+    failedText: 'Web browsing failed',
   },
-};
-
-const FALLBACK_TOOL: ToolStatusMetadata = {
-  phase: 'execute',
-  label: 'Executing your tools...',
-  displayName: 'Tool Operation',
-  completedText: 'Operation completed',
-  failedText: 'Operation failed',
-};
-
-const STEP_STATUS: Record<string, { phase: string; text: string }> = {
-  CONTEXT_LOADING: { phase: 'understand', text: 'Understanding your request...' },
-  INTENT_DETECTION: { phase: 'understand', text: 'Understanding your request...' },
-  PLANNING: { phase: 'plan', text: 'Planning the best approach...' },
-  TOOL_SELECTION: { phase: 'plan', text: 'Choosing the best tools...' },
-  TOOL_EXECUTION: { phase: 'execute', text: 'Executing your tools...' },
-  RESULT_INSPECTION: { phase: 'verify', text: 'Verifying the results...' },
-  EVIDENCE_VALIDATION: { phase: 'verify', text: 'Verifying the evidence...' },
-  RESPONSE_GENERATION: { phase: 'respond', text: 'Preparing your final answer...' },
-  COMPLETED: { phase: 'complete', text: 'Completed' },
-  CANCELLED: { phase: 'cancel', text: 'Stopped' },
-  FAILED: { phase: 'error', text: 'Unable to complete the request' },
+  browser_open: {
+    phase: 'read',
+    label: 'Opening relevant websites...',
+    displayName: 'Web Browsing',
+    completedText: 'Web pages reviewed',
+    failedText: 'Opening web pages failed',
+  },
+  document_analysis: {
+    phase: 'file',
+    label: 'Analyzing your uploaded file...',
+    displayName: 'Document Analysis',
+    completedText: 'Document analyzed',
+    failedText: 'Document analysis failed',
+  },
+  file_processor: {
+    phase: 'file',
+    label: 'Analyzing your uploaded file...',
+    displayName: 'Document Analysis',
+    completedText: 'Document analyzed',
+    failedText: 'Document analysis failed',
+  },
+  document_generator: {
+    phase: 'respond',
+    label: 'Creating your research report...',
+    displayName: 'Report Generation',
+    completedText: 'Research report created',
+    failedText: 'Report generation failed',
+  },
+  report_generator: {
+    phase: 'respond',
+    label: 'Creating your research report...',
+    displayName: 'Report Generation',
+    completedText: 'Research report created',
+    failedText: 'Report generation failed',
+  },
+  code_executor: {
+    phase: 'execute',
+    label: 'Running your code...',
+    displayName: 'Code Execution',
+    completedText: 'Code execution complete',
+    failedText: 'Code execution failed',
+  },
+  database_query: {
+    phase: 'retrieve',
+    label: 'Checking the database...',
+    displayName: 'Database Query',
+    completedText: 'Database query complete',
+    failedText: 'Database query failed',
+  },
+  image_generator: {
+    phase: 'generate',
+    label: 'Generating your image...',
+    displayName: 'Image Generation',
+    completedText: 'Image generated',
+    failedText: 'Image generation failed',
+  },
+  external_api: {
+    phase: 'execute',
+    label: 'Calling an external service...',
+    displayName: 'External API',
+    completedText: 'External request complete',
+    failedText: 'External request failed',
+  },
+  background_job: {
+    phase: 'execute',
+    label: 'Running a background job...',
+    displayName: 'Background Job',
+    completedText: 'Background job complete',
+    failedText: 'Background job failed',
+  },
 };
 
 export function sanitizeStatusText(input: string, maxLength = MAX_STATUS_TEXT_LENGTH): string {
@@ -115,7 +201,8 @@ export function sanitizeStatusText(input: string, maxLength = MAX_STATUS_TEXT_LE
     })
     .join('')
     .replace(/https?:\/\/\S+/gi, '')
-    .replace(/\b(?:sk|hf|ghp|github_pat)_[A-Za-z0-9_]+/g, '')
+    .replace(/\bBearer\s+[A-Za-z0-9._-]+/gi, '')
+    .replace(/\b(?:sk|hf|ghp|github_pat|pk|rk)[_-][A-Za-z0-9_-]+/g, '')
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -127,28 +214,41 @@ export function sanitizeStatusText(input: string, maxLength = MAX_STATUS_TEXT_LE
 }
 
 export function getToolStatus(toolName: string): ToolStatusMetadata {
-  return TOOL_STATUS[toolName] ?? FALLBACK_TOOL;
+  const known = TOOL_STATUS[toolName];
+  if (known) return known;
+  const displayName = humanizeToolName(toolName);
+  return {
+    phase: 'execute',
+    label: sanitizeStatusText(`Running ${displayName.toLowerCase()}...`),
+    displayName,
+    completedText: sanitizeStatusText(`${displayName} complete`),
+    failedText: sanitizeStatusText(`${displayName} failed`),
+  };
 }
 
-export function statusForStep(state: string, label?: string): { phase: string; text: string } {
-  const normalizedState = state.toUpperCase();
-  if (normalizedState === 'TOOL_EXECUTION' && label) {
-    const safe = sanitizeStatusText(label);
-    if (/searching your previous conversations/i.test(label)) {
-      return { phase: 'search', text: 'Searching your conversations...' };
-    }
-    if (/saving your preference/i.test(label)) {
-      return { phase: 'memory', text: 'Saving your preference...' };
-    }
-    if (/searching \d+ nonempty lines/i.test(label)) {
-      return { phase: 'file', text: 'Analyzing your uploaded file...' };
-    }
-    if (/retrieving/i.test(label)) {
-      return { phase: 'retrieve', text: 'Reading relevant reviews...' };
-    }
-    return { phase: 'execute', text: safe };
+/**
+ * Only maps an explicit operation label from a real execution step. Passive
+ * workflow states return null so no placeholder "understanding/planning"
+ * narration can ever be emitted.
+ */
+export function statusForStep(
+  state: string,
+  label?: string,
+): { phase: string; text: string } | null {
+  if (state.toUpperCase() !== 'TOOL_EXECUTION' || !label) return null;
+  if (/searching your previous conversations/i.test(label)) {
+    return { phase: 'search', text: 'Searching your conversations...' };
   }
-  return STEP_STATUS[normalizedState] ?? { phase: 'execute', text: FALLBACK_STATUS };
+  if (/saving your preference/i.test(label)) {
+    return { phase: 'memory', text: 'Saving your preference...' };
+  }
+  if (/searching \d+ nonempty lines|analyzing \d+ document/i.test(label)) {
+    return { phase: 'file', text: 'Analyzing your uploaded file...' };
+  }
+  if (/retrieving|extracting/i.test(label)) {
+    return { phase: 'retrieve', text: 'Extracting customer reviews...' };
+  }
+  return { phase: 'execute', text: sanitizeStatusText(label) };
 }
 
 export function completedStatusText(phase: string, toolName?: string): string {
@@ -158,34 +258,32 @@ export function completedStatusText(phase: string, toolName?: string): string {
   }
   switch (phase) {
     case 'search':
-      return 'Search completed';
+      return 'Search complete';
     case 'retrieve':
-      return 'Evidence retrieved';
+      return 'Evidence loaded';
     case 'read':
       return 'Sources read';
     case 'file':
       return 'File analyzed';
     case 'analyze':
-      return 'Analysis completed';
+      return 'Analysis complete';
     case 'compare':
       return 'Comparison complete';
-    case 'verify':
-      return 'Results verified';
     case 'memory':
       return 'Preference saved';
     case 'respond':
-      return 'Answer ready';
+      return 'Response ready';
     case 'complete':
       return 'Completed';
     default:
-      return 'Operation completed';
+      return 'Operation complete';
   }
 }
 
 export function failedStatusText(phase: string, toolName?: string): string {
   if (toolName) return sanitizeStatusText(getToolStatus(toolName).failedText);
   if (phase === 'search') return 'Search failed';
-  if (phase === 'retrieve') return 'Evidence retrieval failed';
+  if (phase === 'retrieve') return 'Review retrieval failed';
   if (phase === 'read') return 'Reading sources failed';
   return 'Operation failed';
 }

@@ -19,42 +19,48 @@ function withRunningTool(): AgentActivityState {
   let state = beginAgentRequest(createAgentActivityState('conv-1'), 'conv-1');
   state = {
     ...state,
-    activeStatus: 'Searching the web...',
-    currentPhase: 'search',
+    activeStatus: 'Extracting customer reviews...',
+    activeProgress: { current: 240, total: 1000, unit: 'reviews' },
+    activeOperationId: 'tool-1',
+    currentPhase: 'retrieve',
     lifecycle: 'TOOL_EXECUTION',
     activeTools: [
       {
         id: 'tool-1',
         kind: 'tool',
         toolId: 'tool-1',
-        toolName: 'web_search',
-        displayName: 'Web Search',
-        phase: 'search',
+        toolName: 'review_extractor',
+        displayName: 'Review Extraction',
+        phase: 'retrieve',
         state: 'running',
-        text: 'Web Search...',
+        text: 'Extracting customer reviews...',
+        progress: { current: 240, total: 1000, unit: 'reviews' },
         timestamp: '2026-12-26T00:00:01.000Z',
         sequence: 1,
       },
     ],
     statusHistory: [
-      ...state.statusHistory,
       {
         id: 'status-1',
         kind: 'status',
-        phase: 'search',
+        phase: 'retrieve',
         state: 'running',
-        text: 'Searching the web...',
+        text: 'Extracting customer reviews...',
+        progress: { current: 240, total: 1000, unit: 'reviews' },
         timestamp: '2026-12-26T00:00:01.000Z',
         sequence: 1,
         toolId: 'tool-1',
       },
     ],
+    activeOperation: null,
+    operationStatus: 'running',
+    connectionState: 'connected',
   };
   return state;
 }
 
 describe('Agent activity UI components', () => {
-  it('renders the single-line status pill with current text and cancel control', () => {
+  it('renders the single-line glowing status pill with real text, progress and cancel control', () => {
     const html = renderToStaticMarkup(
       React.createElement(AgentStatusPill, {
         state: withRunningTool(),
@@ -63,7 +69,9 @@ describe('Agent activity UI components', () => {
       }),
     );
     expect(html).toContain('agent-status-pill');
-    expect(html).toContain('Searching the web...');
+    expect(html).toContain('agent-narration-active');
+    expect(html).toContain('Extracting customer reviews...');
+    expect(html).toContain('240 of 1,000 reviews');
     expect(html).toContain('Stop');
     expect(html).toContain('aria-expanded="false"');
   });
@@ -79,9 +87,9 @@ describe('Agent activity UI components', () => {
         {
           id: 's1',
           kind: 'status',
-          phase: 'understand',
+          phase: 'model',
           state: 'completed',
-          text: 'Understanding your request...',
+          text: 'Generating response',
           timestamp: '2026-12-26T00:00:01.000Z',
           sequence: 1,
         },
@@ -95,7 +103,7 @@ describe('Agent activity UI components', () => {
           displayName: 'Web Search',
           phase: 'search',
           state: 'completed',
-          text: 'Web Search completed',
+          text: 'Web search complete',
           timestamp: '2026-12-26T00:00:02.000Z',
           sequence: 2,
           durationMs: 1200,
@@ -110,7 +118,7 @@ describe('Agent activity UI components', () => {
           displayName: 'Web Browsing',
           phase: 'read',
           state: 'failed',
-          text: 'Web Browsing failed',
+          text: 'Web browsing failed',
           timestamp: '2026-12-26T00:00:03.000Z',
           sequence: 3,
         },
@@ -127,18 +135,20 @@ describe('Agent activity UI components', () => {
     expect(html).toContain('class="activity agent-activity-drawer"');
     expect(html).toContain('EMPIRIC activity');
     expect(html).toContain('Completed in 8.4s');
-    expect(html).toContain('Web Search completed');
-    expect(html).toContain('Web Browsing failed');
+    expect(html).toContain('Web search complete');
+    expect(html).toContain('Web browsing failed');
     expect(html).toContain('agent-icon-error');
     expect(html).toContain('open=""');
+    expect(html).not.toContain('agent-narration-active');
   });
 
-  it('renders the timeline stepper for complex research activity', () => {
+  it('renders the timeline stepper with glowing active narration for complex research activity', () => {
     const state = setActivityExpanded(
       {
         ...withRunningTool(),
         activityDisplayMode: 'timeline',
-        activeStatus: 'Comparing products...',
+        activeStatus: 'Comparing available products...',
+        activeProgress: null,
         currentPhase: 'compare',
       },
       true,
@@ -152,8 +162,26 @@ describe('Agent activity UI components', () => {
     );
     expect(html).toContain('agent-activity-timeline');
     expect(html).toContain('EMPIRIC AGENT ACTIVITY');
-    expect(html).toContain('Comparing products...');
-    expect(html).toContain('Stop generation');
+    expect(html).toContain('Comparing available products...');
+    expect(html).toContain('agent-narration-active');
+    expect(html).toContain('title="Stop agent"');
+    expect(html).toContain('Stop');
+  });
+
+  it('renders an expanded running drawer with a glowing current operation', () => {
+    const state = setActivityExpanded({ ...withRunningTool(), expanded: true }, true);
+    const html = renderToStaticMarkup(
+      React.createElement(AgentActivityDrawer, {
+        state,
+        onToggle: () => undefined,
+        onCancel: () => undefined,
+        onSetMode: () => undefined,
+      }),
+    );
+    expect(html).toContain('agent-narration-active');
+    expect(html).toContain('Extracting customer reviews...');
+    expect(html).toContain('240 of 1,000 reviews');
+    expect(html).toContain('Timeline view');
   });
 
   it('hides completed activity history for simple fast conversations without tools', () => {
@@ -162,9 +190,9 @@ describe('Agent activity UI components', () => {
         {
           type: 'status',
           event_id: 's1',
-          phase: 'understand',
+          phase: 'model',
           state: 'running',
-          text: 'Understanding your request...',
+          text: 'Generating response...',
           sequence: 1,
         },
         {
@@ -172,7 +200,7 @@ describe('Agent activity UI components', () => {
           event_id: 's2',
           phase: 'respond',
           state: 'running',
-          text: 'Preparing your final answer...',
+          text: 'Writing your response...',
           sequence: 2,
         },
         { type: 'done', event_id: 'd1', message_id: 'm1', sequence: 3 },

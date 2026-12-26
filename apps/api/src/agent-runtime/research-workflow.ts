@@ -309,12 +309,7 @@ export async function executeResearch(
     ts: new Date().toISOString(),
   });
   const step = async (state: string, label?: string) => {
-    if (label) {
-      trace.push(label);
-      emitter.statusForStep(state, label);
-    } else {
-      emitter.statusForStep(state);
-    }
+    if (label) trace.push(label);
     timeline.push({ state, time: Date.now() });
     await persistRun(state);
     if (label) abort.signal.throwIfAborted();
@@ -346,24 +341,65 @@ export async function executeResearch(
             .join('\n\n')
         : 'No matching past messages found.';
     } else if (body.file) {
-      const lines = body.file.text
-        .split(/\r?\n/)
-        .map((text, i) => ({
-          i: i + 1,
-          text,
-          score: p.keywords.filter((w) => text.toLowerCase().includes(w)).length,
-        }))
-        .filter((l) => l.text.trim());
-      await step('TOOL_EXECUTION', `Searching ${lines.length} nonempty lines`);
-      const relevant = lines
-        .filter((l) => l.score || /summar|overview|report|analyse|analyze/i.test(q))
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 8);
-      localAnswer =
-        `**User document** · ${body.file.name.replace(/[^\w .-]/g, '')} · ${lines.length} nonempty lines. Not independently verified.\n\n` +
-        (relevant.length
-          ? relevant.map((l) => `Line ${l.i}\n\n    ${l.text.slice(0, 420)}`).join('\n\n')
-          : 'No matching passages found.');
+      const fileOperationId = `file-${runId.slice(0, 8)}`;
+      const fileStartedAt = Date.now();
+      emitter.startOperation(fileOperationId, 'document_analysis');
+      try {
+        const rawLines = body.file.text.split(/\r?\n/);
+        const totalLines = rawLines.filter((line) => line.trim()).length;
+        const lineLabel = `document line${totalLines === 1 ? '' : 's'}`;
+        emitter.progress(fileOperationId, 'document_analysis', {
+          message: `Analyzing ${totalLines} ${lineLabel}...`,
+          current: 0,
+          total: totalLines,
+          unit: 'lines',
+        });
+        const lines: { i: number; text: string; score: number }[] = [];
+        let processedLines = 0;
+        for (let index = 0; index < rawLines.length; index += 1) {
+          const text = rawLines[index]!;
+          if (!text.trim()) continue;
+          processedLines += 1;
+          lines.push({
+            i: index + 1,
+            text,
+            score: p.keywords.filter((w) => text.toLowerCase().includes(w)).length,
+          });
+          if (processedLines % 50 === 0 && processedLines < totalLines) {
+            emitter.progress(fileOperationId, 'document_analysis', {
+              message: `Analyzing ${totalLines} ${lineLabel}...`,
+              current: processedLines,
+              total: totalLines,
+              unit: 'lines',
+            });
+            await new Promise((resolve) => setImmediate(resolve));
+          }
+        }
+        await step('TOOL_EXECUTION', `Searching ${lines.length} nonempty lines`);
+        const relevant = lines
+          .filter((l) => l.score || /summar|overview|report|analyse|analyze/i.test(q))
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 8);
+        localAnswer =
+          `**User document** · ${body.file.name.replace(/[^\w .-]/g, '')} · ${lines.length} nonempty lines. Not independently verified.\n\n` +
+          (relevant.length
+            ? relevant.map((l) => `Line ${l.i}\n\n    ${l.text.slice(0, 420)}`).join('\n\n')
+            : 'No matching passages found.');
+        emitter.finishOperation(
+          fileOperationId,
+          'document_analysis',
+          true,
+          Date.now() - fileStartedAt,
+        );
+      } catch (error) {
+        emitter.finishOperation(
+          fileOperationId,
+          'document_analysis',
+          false,
+          Date.now() - fileStartedAt,
+        );
+        throw error;
+      }
     } else if (memory || recall) {
       if (memoryOff) localAnswer = 'Memory is off. Enable it in Memory to save preferences.';
       else if (memory) {

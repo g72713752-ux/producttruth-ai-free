@@ -59,7 +59,7 @@ export function Activity({ trace, running = false }: { trace: string[]; running?
         {running ? (
           <>
             <i className="spinner" />
-            {trace.at(-1) || 'Starting research…'}
+            {trace.at(-1) || 'Waiting for activity…'}
           </>
         ) : (
           <>Research activity · {trace.length} steps</>

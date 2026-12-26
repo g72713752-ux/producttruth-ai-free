@@ -162,10 +162,6 @@ export default function AssistantPage() {
     if (!run) return;
     try {
       await api('runs/' + run + '/stop', {});
-      setActivity((prev) => ({
-        ...prev,
-        activeStatus: 'Stopping...',
-      }));
     } catch (e) {
       fail(e);
     }
@@ -231,9 +227,11 @@ export default function AssistantPage() {
     setActivity({
       ...createAgentActivityState(cid),
       lifecycle: 'RECONNECTING',
+      connectionState: 'reconnecting',
       isAgentRunning: true,
       activeStatus: 'Reconnecting...',
       runId,
+      executionStartedAt: new Date().toISOString(),
     });
     try {
       const result = await resumeAgentRunStream({
@@ -247,7 +245,9 @@ export default function AssistantPage() {
             setActivity((prev) => ({
               ...prev,
               lifecycle: 'AGENT_RUNNING',
-              activeStatus: 'Resuming your request...',
+              connectionState: 'connected',
+              reconnectAttempt: 0,
+              activeStatus: prev.activeStatus === 'Reconnecting...' ? null : prev.activeStatus,
             })),
           onInterrupted: (message) => setActivity((prev) => markInterrupted(prev, message)),
         },
@@ -411,7 +411,9 @@ export default function AssistantPage() {
           setActivity((prev) => ({
             ...prev,
             lifecycle: 'AGENT_RUNNING',
-            activeStatus: 'Resuming your request...',
+            connectionState: 'connected',
+            reconnectAttempt: 0,
+            activeStatus: prev.activeStatus === 'Reconnecting...' ? null : prev.activeStatus,
           })),
         onInterrupted: (message) => setActivity((prev) => markInterrupted(prev, message)),
       });

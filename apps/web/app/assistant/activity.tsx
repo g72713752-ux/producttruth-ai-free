@@ -7,7 +7,9 @@ import {
   applyAgentEvent,
   createAgentActivityState,
   formatActivityDuration,
+  formatAgentProgress,
   isComplexAgentActivity,
+  settlePersistedActivity,
   shouldShowCompletedActivity,
   type AgentActivityItem,
   type AgentActivityState,
@@ -99,6 +101,7 @@ export function AgentActivityItem({
   item: AgentActivityItem;
   current?: boolean;
 }) {
+  const active = item.state === 'running';
   return (
     <li
       className="agent-activity-item"
@@ -106,7 +109,12 @@ export function AgentActivityItem({
       data-current={current ? 'true' : 'false'}
     >
       <AgentStatusIcon state={item.state} phase={item.phase} />
-      <span className="agent-activity-text">{item.text}</span>
+      <span className={`agent-activity-text${active ? ' agent-narration-active' : ''}`}>
+        {item.text}
+      </span>
+      {item.progress && (
+        <span className="agent-activity-progress">{formatAgentProgress(item.progress)}</span>
+      )}
       {typeof item.durationMs === 'number' && item.durationMs > 0 && (
         <span className="agent-activity-duration">{(item.durationMs / 1000).toFixed(1)}s</span>
       )}
@@ -123,18 +131,40 @@ export function AgentStatusPill({
   onToggle?: () => void;
   onCancel?: () => void;
 }) {
-  const text =
+  const baseText =
     state.activeStatus ??
     (state.lifecycle === 'RECONNECTING'
       ? 'Reconnecting...'
       : state.lifecycle === 'REQUEST_RECEIVED'
-        ? 'Understanding your request...'
-        : 'EMPIRIC is working...');
+        ? 'Connecting...'
+        : state.lifecycle === 'CANCELLED'
+          ? 'Stopped'
+          : state.lifecycle === 'FAILED' || state.lifecycle === 'INTERRUPTED'
+            ? 'Unable to complete'
+            : 'Waiting for activity...');
+  const text =
+    state.activeStatus && state.activeProgress
+      ? `${state.activeStatus} · ${formatAgentProgress(state.activeProgress)}`
+      : baseText;
+  const activeState = state.activeStatus
+    ? (state.activeStatusState ?? (state.isAgentRunning ? 'running' : null))
+    : null;
+  const glowing = activeState === 'running' && state.isAgentRunning;
+  const iconState =
+    activeState === 'completed'
+      ? 'completed'
+      : activeState === 'failed'
+        ? 'failed'
+        : activeState === 'cancelled'
+          ? 'cancelled'
+          : activeState === 'pending'
+            ? 'pending'
+            : 'running';
   const canToggle = activityItemsForDisplay(state).length > 0;
   const content = (
     <>
-      <AgentStatusIcon state="running" phase={state.currentPhase ?? undefined} />
-      <span key={text} className="agent-status-text">
+      <AgentStatusIcon state={iconState} phase={state.currentPhase ?? undefined} />
+      <span key={text} className={`agent-status-text${glowing ? ' agent-narration-active' : ''}`}>
         {text}
       </span>
       <AgentExecutionTimer startedAt={state.executionStartedAt} running={state.isAgentRunning} />
@@ -187,20 +217,14 @@ function ActivityList({
   if (items.length === 0) {
     return (
       <p className="agent-activity-empty">
-        {state.isAgentRunning ? 'Starting your request...' : 'No activity recorded.'}
+        {state.isAgentRunning ? 'Waiting for the first operation…' : 'No activity recorded.'}
       </p>
     );
   }
   return (
     <ol className={timeline ? 'agent-timeline-list' : 'agent-drawer-list'}>
       {items.map((item) => (
-        <AgentActivityItem
-          key={item.id}
-          item={item}
-          current={
-            item.id === latestRunning || (item.state === 'running' && item.id === latestRunning)
-          }
-        />
+        <AgentActivityItem key={item.id} item={item} current={item.id === latestRunning} />
       ))}
     </ol>
   );
@@ -218,8 +242,14 @@ export function AgentActivityDrawer({
   onSetMode?: (mode: 'pill' | 'drawer' | 'timeline') => void;
 }) {
   const running = state.isAgentRunning;
+  const currentLabel = state.activeStatus
+    ? state.activeProgress
+      ? `${state.activeStatus} · ${formatAgentProgress(state.activeProgress)}`
+      : state.activeStatus
+    : 'EMPIRIC activity';
+  const activeTitleState = state.activeStatusState ?? (running ? 'running' : null);
   const title = running
-    ? `EMPIRIC is working`
+    ? currentLabel
     : state.lifecycle === 'CANCELLED'
       ? 'EMPIRIC stopped'
       : state.lifecycle === 'FAILED' || state.lifecycle === 'INTERRUPTED'
@@ -243,9 +273,13 @@ export function AgentActivityDrawer({
       <summary>
         <span className="agent-drawer-title">
           {running ? (
-            <span className="agent-icon agent-icon-running" aria-hidden>
-              <Sparkles size={14} />
-            </span>
+            activeTitleState === 'completed' || activeTitleState === 'failed' ? (
+              <AgentStatusIcon state={activeTitleState} />
+            ) : (
+              <span className="agent-icon agent-icon-running" aria-hidden>
+                <Sparkles size={14} />
+              </span>
+            )
           ) : (
             <AgentStatusIcon
               state={
@@ -257,7 +291,15 @@ export function AgentActivityDrawer({
               }
             />
           )}
-          <span>{title}</span>
+          <span
+            className={
+              running && state.activeStatus && activeTitleState === 'running'
+                ? 'agent-narration-active'
+                : undefined
+            }
+          >
+            {title}
+          </span>
         </span>
         <span className="agent-drawer-meta">
           <AgentExecutionTimer
@@ -280,8 +322,13 @@ export function AgentActivityDrawer({
         <ActivityList state={state} />
         <div className="agent-drawer-actions">
           {running && onCancel && (
-            <button type="button" className="agent-cancel-btn" onClick={onCancel}>
-              Stop generation
+            <button
+              type="button"
+              className="agent-cancel-btn"
+              title="Stop agent"
+              onClick={onCancel}
+            >
+              Stop
             </button>
           )}
           {onSetMode && isComplexAgentActivity(state) && (
@@ -323,7 +370,9 @@ export function AgentActivityTimeline({
             <AgentStatusIcon
               state={
                 running
-                  ? 'running'
+                  ? state.activeStatus
+                    ? (state.activeStatusState ?? 'running')
+                    : 'running'
                   : state.lifecycle === 'CANCELLED'
                     ? 'cancelled'
                     : state.lifecycle === 'FAILED' || state.lifecycle === 'INTERRUPTED'
@@ -332,13 +381,21 @@ export function AgentActivityTimeline({
               }
               phase={state.currentPhase ?? undefined}
             />
-            <span key={state.activeStatus ?? state.lifecycle} className="agent-status-text">
-              {state.activeStatus ??
-                (running
-                  ? 'EMPIRIC is working...'
+            <span
+              key={state.activeStatus ?? state.lifecycle}
+              className={`agent-status-text${running && state.activeStatus && (state.activeStatusState ?? 'running') === 'running' ? ' agent-narration-active' : ''}`}
+            >
+              {state.activeStatus
+                ? state.activeProgress
+                  ? `${state.activeStatus} · ${formatAgentProgress(state.activeProgress)}`
+                  : state.activeStatus
+                : running
+                  ? 'Waiting for activity...'
                   : state.lifecycle === 'CANCELLED'
                     ? 'Stopped'
-                    : 'Completed')}
+                    : state.lifecycle === 'FAILED' || state.lifecycle === 'INTERRUPTED'
+                      ? 'Unable to complete'
+                      : 'Completed'}
             </span>
           </p>
         </div>
@@ -363,7 +420,7 @@ export function AgentActivityTimeline({
       )}
       {running && onCancel && (
         <button type="button" className="agent-cancel-btn" title="Stop agent" onClick={onCancel}>
-          Stop generation
+          Stop
         </button>
       )}
     </section>
@@ -464,14 +521,12 @@ export function activityStateFromEvents(
     }
   }
   if (!applied) return null;
-  return {
+  return settlePersistedActivity({
     ...state,
     expanded: false,
-    isAgentRunning: false,
-    isStreamingResponse: false,
     activeStatus: state.lifecycle === 'CANCELLED' ? 'Stopped' : null,
     conversationId: state.conversationId ?? messageId,
-  };
+  });
 }
 
 export function activityStateFromLegacyTrace(
@@ -489,7 +544,9 @@ export function activityStateFromLegacyTrace(
     timestamp: now,
     sequence: index + 1,
   }));
+  const base = createAgentActivityState(null);
   return {
+    ...base,
     activeStatus: null,
     statusHistory: items,
     activeTools: [],

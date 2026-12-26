@@ -31,7 +31,7 @@ describe('parseSseBuffer', () => {
   it('parses multiple events across chunks and ignores comments/malformed payloads', () => {
     const first = parseSseBuffer(
       '',
-      `: keep-alive\n\nid: evt_1\nevent: status\ndata: {"type":"status","event_id":"evt_1","text":"Understanding your request..."}\n\ndata: {bad json}\n\nevent: content\ndata: {"type":"content","event_id":"evt_2","delta":"Hel`,
+      `: keep-alive\n\nid: evt_1\nevent: status\ndata: {"type":"status","event_id":"evt_1","text":"Generating response..."}\n\ndata: {bad json}\n\nevent: content\ndata: {"type":"content","event_id":"evt_2","delta":"Hel`,
     );
     expect(first.events).toHaveLength(1);
     expect(first.events[0]).toMatchObject({ type: 'status', event_id: 'evt_1' });
@@ -51,10 +51,10 @@ describe('streamAgentRequest', () => {
         event_id: 'evt_1',
         runId: 'run-1',
         state: 'running',
-        phase: 'understand',
-        text: 'Understanding your request...',
+        phase: 'model',
+        text: 'Generating response...',
       },
-      { type: 'progress', label: 'Understanding your request...', runId: 'run-1' },
+      { type: 'progress', label: 'Searching the web...', runId: 'run-1' },
       {
         type: 'tool',
         event_id: 'evt_2',
@@ -128,7 +128,7 @@ describe('streamAgentRequest', () => {
             runId: 'run-9',
             state: 'running',
             phase: 'respond',
-            text: 'Preparing your final answer...',
+            text: 'Writing your response...',
           },
           { type: 'done', event_id: 'evt_3', runId: 'run-9', message_id: 'msg-9' },
         ]),
@@ -179,7 +179,7 @@ describe('resumeAgentRunStream', () => {
             runId: 'run-2',
             state: 'completed',
             phase: 'respond',
-            text: 'Answer ready',
+            text: 'Writing your response...',
           },
           { type: 'done', event_id: 'evt_3', runId: 'run-2', message_id: 'msg-2' },
         ]),

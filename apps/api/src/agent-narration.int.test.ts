@@ -17,10 +17,17 @@ type StreamEvent = {
   text?: string;
   display_name?: string;
   tool_name?: string;
+  tool_id?: string;
+  operation_id?: string;
+  progress?: { current?: number; total?: number; unit?: string };
   delta?: string;
   message_id?: string;
   message?: { id?: string };
+  label?: string;
 };
+
+const GENERIC_PLACEHOLDER =
+  /understanding your request|planning the best approach|preparing your final answer/i;
 
 function parseEvents(sse: string): { events: StreamEvent[]; ids: string[] } {
   const events: StreamEvent[] = [];
@@ -71,7 +78,7 @@ describe('Agent status narration stream integration', () => {
     await app?.close();
   });
 
-  it('emits typed, ordered, unique status/tool/content/done events and supports owner-scoped resume', async () => {
+  it('emits typed, ordered, unique status/tool/content/done events driven by real research tools and supports owner-scoped resume', async () => {
     const http = app.getHttpServer();
     const userA = authService.localSignUp({
       email: 'narration-a@example.com',
@@ -89,24 +96,39 @@ describe('Agent status narration stream integration', () => {
       .expect(200);
     expect(stream.headers['content-type']).toContain('text/event-stream');
     const { events, ids } = parseEvents(stream.text);
-    expect(events.length).toBeGreaterThan(6);
+    expect(events.length).toBeGreaterThan(4);
     expect(new Set(ids).size).toBe(ids.length);
 
     const statusEvents = events.filter((event) => event.type === 'status');
     const toolEvents = events.filter((event) => event.type === 'tool');
     const contentEvents = events.filter((event) => event.type === 'content');
     const done = events.find((event) => event.type === 'done');
-    expect(statusEvents.length).toBeGreaterThanOrEqual(3);
+    expect(statusEvents.length).toBeGreaterThanOrEqual(2);
     expect(
-      statusEvents.some((event) => event.phase === 'understand' && event.state === 'running'),
+      statusEvents.every(
+        (event) =>
+          typeof event.text === 'string' &&
+          event.text.length <= 50 &&
+          !GENERIC_PLACEHOLDER.test(event.text),
+      ),
     ).toBe(true);
-    expect(statusEvents.some((event) => event.phase === 'verify')).toBe(true);
-    expect(
-      statusEvents.every((event) => typeof event.text === 'string' && event.text.length <= 50),
-    ).toBe(true);
+    expect(toolEvents.length).toBeGreaterThanOrEqual(2);
     expect(toolEvents.some((event) => event.state === 'running')).toBe(true);
     expect(toolEvents.some((event) => event.state === 'completed')).toBe(true);
     expect(toolEvents.some((event) => event.display_name === 'Evidence Retrieval')).toBe(true);
+    // The first visible typed narration is the actual tool that ran.
+    const firstTool = toolEvents.find(
+      (event) => event.state === 'running' && event.tool_name === 'evidence',
+    );
+    expect(firstTool).toBeTruthy();
+    expect(firstTool?.operation_id).toBeTruthy();
+    expect(
+      statusEvents.some(
+        (event) =>
+          event.operation_id === firstTool?.operation_id &&
+          event.text === 'Reading collected reviews...',
+      ),
+    ).toBe(true);
     expect(contentEvents.length).toBeGreaterThan(0);
     expect(done?.message_id).toBeTruthy();
 
@@ -129,7 +151,7 @@ describe('Agent status narration stream integration', () => {
       .set('Authorization', `Bearer ${userB.accessToken}`)
       .expect(404);
 
-    // Owner resume replays only events after Last-Event-ID and finishes cleanly.
+    // Owner resume replays only activity events after Last-Event-ID and finishes cleanly.
     const resumed = await request(http)
       .get(`/api/v1/assistant/runs/${runId}/stream?lastEventId=${encodeURIComponent(firstEventId)}`)
       .set('Authorization', `Bearer ${userA.accessToken}`)
@@ -147,9 +169,14 @@ describe('Agent status narration stream integration', () => {
     expect(runStatus.body.running).toBe(false);
     expect(Array.isArray(runStatus.body.events)).toBe(true);
     expect(runStatus.body.events.length).toBeGreaterThan(0);
+    expect(
+      (runStatus.body.events as StreamEvent[]).some(
+        (event) => event.type === 'tool' && event.operation_id === firstTool?.operation_id,
+      ),
+    ).toBe(true);
   });
 
-  it('answers simple conversation without exposing completed activity history or private reasoning', async () => {
+  it('answers a simple conversation with genuine generation status only and no activity history', async () => {
     const http = app.getHttpServer();
     const user = authService.localSignUp({
       email: 'narration-simple@example.com',
@@ -162,17 +189,27 @@ describe('Agent status narration stream integration', () => {
       .expect(200);
     const { events } = parseEvents(stream.text);
     expect(events.some((event) => event.type === 'done')).toBe(true);
-    expect(events.every((event) => typeof event.text !== 'string' || event.text.length <= 50)).toBe(
-      true,
-    );
-    const conversationId = events.find((event) => event.type === 'status')?.runId
-      ? (
-          await request(http)
-            .get('/api/v1/assistant/conversations')
-            .set('Authorization', `Bearer ${user.accessToken}`)
-            .expect(200)
-        ).body.items[0].id
-      : null;
+    const statusEvents = events.filter((event) => event.type === 'status');
+    expect(statusEvents.length).toBeGreaterThan(0);
+    expect(
+      statusEvents.every(
+        (event) =>
+          typeof event.text === 'string' &&
+          event.text.length <= 50 &&
+          !GENERIC_PLACEHOLDER.test(event.text) &&
+          (event.phase === 'model' || event.phase === 'respond'),
+      ),
+    ).toBe(true);
+    expect(events.some((event) => event.type === 'tool')).toBe(false);
+    expect(events.some((event) => event.type === 'status' && event.progress)).toBe(false);
+    expect(events.some((event) => event.type === 'progress')).toBe(false);
+
+    const conversationId = (
+      await request(http)
+        .get('/api/v1/assistant/conversations')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .expect(200)
+    ).body.items[0].id;
     expect(conversationId).toBeTruthy();
     const conv = await request(http)
       .get(`/api/v1/assistant/conversations/${conversationId}`)
@@ -183,4 +220,94 @@ describe('Agent status narration stream integration', () => {
     );
     expect(assistantMessage.model_metadata.activityEvents ?? []).toEqual([]);
   });
+
+  it('streams real progress callbacks from the production document-analysis operation', async () => {
+    const http = app.getHttpServer();
+    const user = authService.localSignUp({
+      email: 'narration-progress@example.com',
+      password: 'Password123!',
+    });
+    const text = Array.from(
+      { length: 120 },
+      (_, index) => `Line ${index + 1}: battery life and sound quality review notes`,
+    ).join('\n');
+    const stream = await request(http)
+      .post('/api/v1/assistant/ask/stream')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .send({ question: 'Summarize this file', file: { name: 'notes.txt', text } })
+      .expect(200);
+    const { events, ids } = parseEvents(stream.text);
+    expect(new Set(ids).size).toBe(ids.length);
+
+    const toolEvents = events.filter(
+      (event) => event.type === 'tool' && event.tool_name === 'document_analysis',
+    );
+    expect(toolEvents).toHaveLength(2);
+    const operationId = toolEvents[0]!.operation_id!;
+    expect(toolEvents[0]).toMatchObject({
+      state: 'running',
+      display_name: 'Document Analysis',
+      phase: 'file',
+      text: 'Analyzing your uploaded file...',
+    });
+    expect(toolEvents[1]).toMatchObject({
+      state: 'completed',
+      operation_id: operationId,
+      text: 'Document analyzed',
+    });
+
+    const progressStatuses = events.filter(
+      (event) => event.type === 'status' && event.operation_id === operationId && event.progress,
+    );
+    expect(progressStatuses.length).toBeGreaterThanOrEqual(2);
+    expect(progressStatuses.every((event) => event.progress?.unit === 'lines')).toBe(true);
+    expect(progressStatuses.every((event) => event.progress?.total === 120)).toBe(true);
+    const currents = progressStatuses.map((event) => event.progress?.current);
+    expect(currents[0]).toBe(0);
+    expect(currents).toContain(50);
+    expect(currents).toContain(100);
+    expect(currents).toEqual([...currents].sort((a, b) => (a ?? 0) - (b ?? 0)));
+    expect(statusTextOrderValid(events, operationId)).toBe(true);
+    expect(events.some((event) => event.type === 'done')).toBe(true);
+    expect(events.every((event) => !event.text || !GENERIC_PLACEHOLDER.test(event.text))).toBe(
+      true,
+    );
+  });
+
+  it('records multiple genuine tool operations in their actual execution order', async () => {
+    const http = app.getHttpServer();
+    const user = authService.localSignUp({
+      email: 'narration-multi@example.com',
+      password: 'Password123!',
+    });
+    const stream = await request(http)
+      .post('/api/v1/assistant/ask/stream')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .send({
+        question:
+          'Compare both synthetic sample products on Amazon and Flipkart. What do the reviews tell us?',
+      })
+      .expect(200);
+    const { events } = parseEvents(stream.text);
+    const tools = events.filter((event) => event.type === 'tool');
+    const started = tools.filter((event) => event.state === 'running');
+    const completed = tools.filter((event) => event.state === 'completed');
+    expect(started.length).toBeGreaterThanOrEqual(2);
+    expect(completed.length).toBe(started.length);
+    expect(new Set(started.map((event) => event.operation_id)).size).toBe(started.length);
+    const startedAt = started.map((event) => event.sequence ?? 0);
+    expect(startedAt).toEqual([...startedAt].sort((a, b) => a - b));
+    const completedIds = completed.map((event) => event.operation_id).sort();
+    const startedIds = started.map((event) => event.operation_id).sort();
+    expect(completedIds).toEqual(startedIds);
+    expect(events.some((event) => event.type === 'done')).toBe(true);
+  });
 });
+
+function statusTextOrderValid(events: StreamEvent[], operationId: string): boolean {
+  const relevant = events.filter(
+    (event) => event.type === 'status' && event.operation_id === operationId,
+  );
+  const sequences = relevant.map((event) => event.sequence ?? 0);
+  return sequences.every((sequence, index) => index === 0 || sequence >= sequences[index - 1]!);
+}

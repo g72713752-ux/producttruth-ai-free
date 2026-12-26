@@ -1129,6 +1129,7 @@
   gap: 8px;
   margin-top: 12px;
   min-width: 0;
+  animation: agent-status-in 0.2s ease 100ms both;
 }
 .agent-status-pill-wrap {
   display: flex;
@@ -1180,7 +1181,64 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  animation: agent-status-in 0.18s ease both;
+  animation: agent-status-in 0.2s ease both;
+  transition:
+    opacity 0.2s ease,
+    color 0.2s ease;
+}
+.emp .agent-status-pill .agent-status-text:not(.agent-narration-active) {
+  color: var(--mut);
+}
+.agent-narration-active {
+  color: #4c5fe6;
+  font-weight: 600;
+  letter-spacing: -0.006em;
+}
+@supports ((-webkit-background-clip: text) or (background-clip: text)) {
+  .agent-narration-active {
+    background-image: linear-gradient(
+      100deg,
+      #345ee8 0%,
+      #6f52e8 24%,
+      #a15ae6 46%,
+      #5c73f4 68%,
+      #e4722f 88%,
+      #345ee8 100%
+    );
+    background-size: 240% 100%;
+    background-position: 0% 50%;
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    text-shadow: 0 0 13px rgba(108, 104, 255, 0.16);
+    animation:
+      agent-status-in 0.2s ease both,
+      agent-narration-flow 5.2s ease-in-out infinite;
+  }
+  .dark .agent-narration-active {
+    background-image: linear-gradient(
+      100deg,
+      #9db4ff 0%,
+      #c4a5ff 24%,
+      #e0a9ff 46%,
+      #8fb0ff 68%,
+      #ffb27d 88%,
+      #9db4ff 100%
+    );
+    text-shadow: 0 0 16px rgba(156, 148, 255, 0.24);
+  }
+}
+@supports not ((-webkit-background-clip: text) or (background-clip: text)) {
+  .agent-narration-active,
+  .dark .agent-narration-active {
+    color: #4c5fe6;
+    -webkit-text-fill-color: currentColor;
+    text-shadow: 0 0 10px rgba(108, 104, 255, 0.22);
+  }
+  .dark .agent-narration-active {
+    color: #b7c4ff;
+  }
 }
 .agent-status-chevron {
   color: var(--mut);
@@ -1365,6 +1423,22 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.agent-activity-item[data-state='completed'] .agent-activity-text {
+  color: var(--mut);
+  font-weight: 480;
+}
+.agent-activity-item[data-state='failed'] .agent-activity-text,
+.agent-activity-item[data-state='cancelled'] .agent-activity-text {
+  color: inherit;
+  font-weight: 540;
+}
+.agent-activity-progress {
+  flex: none;
+  color: color-mix(in srgb, var(--mut) 88%, #6b72e8 12%);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .agent-activity-duration {
   flex: none;
   color: var(--soft);
@@ -1455,6 +1529,17 @@
 .agent-activity-timeline > .agent-cancel-btn {
   margin-top: 9px;
 }
+@keyframes agent-narration-flow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
 @keyframes agent-status-in {
   from {
     opacity: 0;
@@ -1540,14 +1625,19 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .agent-status-region,
   .agent-status-icon,
   .agent-icon-running,
   .agent-status-text,
+  .agent-narration-active,
   .agent-drawer-body,
   .agent-status-pill[data-running='true']::after,
   .agent-icon-done {
     animation: none !important;
     transition: none !important;
+  }
+  .agent-activity-text.agent-narration-active {
+    background-position: 50% 50%;
   }
   .emp .agent-status-pill[data-running='true']::after {
     display: none;
