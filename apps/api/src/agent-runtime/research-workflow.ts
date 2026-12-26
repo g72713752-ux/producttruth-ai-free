@@ -7,8 +7,10 @@ import type { AgentRuntimeService } from './agent-runtime.service';
 import { EvidenceService } from '../evidence/evidence.service';
 import { plan, sample, report, validateRecords } from '../evidence/research';
 import { MAX_EVIDENCE_REVIEWS, type EvidenceCoverage } from '../evidence/evidence.types';
-import type { AgentStreamEvent, RunAgentTurnParams } from './agent.types';
+import type { RunAgentTurnParams } from './agent.types';
 import { journal } from './journal';
+import { AgentEventEmitter, agentRunHub } from './agent-events';
+import type { AgentStreamEvent } from './agent.types';
 import type { Marketplace } from '@producttruth/shared-contracts';
 import type { AIProvider } from '@producttruth/ai-contracts';
 const hasControlCharacters = (value: string) =>
@@ -138,7 +140,15 @@ export async function executeResearch(
       memoryNotice: null,
       toolEvents: [],
     };
-    send?.({ type: 'assistant_completed', ...replay });
+    const replayEmitter = new AgentEventEmitter({
+      runId: replay.runId,
+      conversationId: chat!.id,
+      sink: send ? (event) => send(event as Progress) : undefined,
+    });
+    replayEmitter.forward({
+      type: 'assistant_completed',
+      ...replay,
+    } as unknown as AgentStreamEvent);
     return replay;
   }
   const last = history.filter((m) => m.role === 'assistant').at(-1)?.model_metadata as
@@ -254,23 +264,59 @@ export async function executeResearch(
   if ([...active.values()].some((r) => r.chat === cid))
     throw new BadRequestException('Conversation already running.');
   active.set(runId, { user: uid, abort, chat: cid });
+  agentRunHub.register(runId, uid, cid);
   const deadline = setTimeout(() => abort.abort(), store.config.AGENT_TIMEOUT_MS);
-  const tools = new WorkflowTools(uid, runId, abort.signal, send);
   const timeline: { state: string; time: number }[] = [];
+  let currentState = 'CONTEXT_LOADING';
+  const workflowRef: { tools?: WorkflowTools } = {};
+  let journalWrite: Promise<void> = Promise.resolve();
+  const persistRun = (state = currentState): Promise<void> => {
+    currentState = state;
+    const snapshot = {
+      state,
+      trace: [...trace],
+      chat: cid,
+      time: Date.now(),
+      timeline: [...timeline],
+      tools: [...(workflowRef.tools?.events ?? [])],
+      events: emitter.getActivityEvents(),
+      lastEventId: emitter.lastEventId,
+      userId: uid,
+      conversationId: cid,
+    };
+    journalWrite = journalWrite
+      .then(() => journal.write(uid, 'run', runId, snapshot))
+      .catch(() => undefined);
+    return journalWrite;
+  };
+  const emitter = new AgentEventEmitter({
+    runId,
+    conversationId: cid,
+    sink: send ? (event) => send(event as Progress) : undefined,
+    publish: (event) => agentRunHub.publish(runId, event),
+    persist: () => {
+      void persistRun().catch(() => undefined);
+    },
+  });
+  const tools = new WorkflowTools(uid, runId, abort.signal, (event) =>
+    emitter.forward(event as AgentStreamEvent),
+  );
+  workflowRef.tools = tools;
+  emitter.forward({
+    type: 'run_started',
+    runId,
+    conversationId: cid,
+    ts: new Date().toISOString(),
+  });
   const step = async (state: string, label?: string) => {
     if (label) {
       trace.push(label);
-      send?.({ type: 'progress', label, conversationId: cid, runId });
+      emitter.statusForStep(state, label);
+    } else {
+      emitter.statusForStep(state);
     }
     timeline.push({ state, time: Date.now() });
-    await journal.write(uid, 'run', runId, {
-      state,
-      trace,
-      chat: cid,
-      time: Date.now(),
-      timeline,
-      tools: tools.events,
-    });
+    await persistRun(state);
     if (label) abort.signal.throwIfAborted();
   };
   try {
@@ -469,16 +515,26 @@ export async function executeResearch(
       requestId: runId,
       idempotencyKey: body.idempotencyKey,
       signal: abort.signal,
-      onEvent: send,
+      onEvent: send ? (event) => send(event as Progress) : undefined,
+      agentEvents: emitter,
     });
     await step('COMPLETED');
     return result;
   } catch (err) {
-    if (abort.signal.aborted) send?.({ type: 'run_cancelled', runId, reason: 'Research stopped.' });
+    if (abort.signal.aborted && !emitter.isTerminal()) {
+      emitter.forward({ type: 'run_cancelled', runId, reason: 'Research stopped.' });
+    } else if (!emitter.isTerminal()) {
+      emitter.forward({
+        type: 'run_failed',
+        runId,
+        error: 'The operation could not be completed.',
+      });
+    }
     await step(abort.signal.aborted ? 'CANCELLED' : 'FAILED');
     throw err;
   } finally {
     clearTimeout(deadline);
+    await journalWrite;
     active.delete(runId);
   }
 }

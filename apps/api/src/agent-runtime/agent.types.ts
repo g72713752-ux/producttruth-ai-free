@@ -19,6 +19,69 @@ export interface AgentExecutedToolEvent {
   durationMs: number;
 }
 
+export type AgentStatusState = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
+export type AgentEventType = 'status' | 'tool' | 'content' | 'done' | 'error';
+
+export interface AgentStatusEvent {
+  type: 'status';
+  event_id: string;
+  runId: string;
+  conversationId: string;
+  state: AgentStatusState;
+  phase: string;
+  text: string;
+  timestamp: string;
+  sequence?: number;
+  toolCallId?: string;
+}
+
+export interface AgentToolEvent {
+  type: 'tool';
+  event_id: string;
+  runId: string;
+  conversationId: string;
+  tool_id: string;
+  tool_name: string;
+  display_name: string;
+  state: 'running' | 'completed' | 'failed' | 'cancelled';
+  timestamp: string;
+  sequence?: number;
+  duration_ms?: number;
+}
+
+export interface AgentContentEvent {
+  type: 'content';
+  event_id: string;
+  runId: string;
+  conversationId?: string;
+  delta: string;
+  replace?: boolean;
+  timestamp: string;
+  sequence?: number;
+}
+
+export interface AgentDoneEvent {
+  type: 'done';
+  event_id: string;
+  runId: string;
+  conversationId: string;
+  message_id: string;
+  timestamp: string;
+  sequence?: number;
+}
+
+export interface AgentErrorEvent {
+  type: 'error';
+  event_id?: string;
+  runId?: string;
+  conversationId?: string;
+  code?: string;
+  message: string;
+  statusCode?: number;
+  timestamp?: string;
+  sequence?: number;
+}
+
 export type AgentStreamEvent =
   | {
       type: 'run_started';
@@ -68,7 +131,12 @@ export type AgentStreamEvent =
       type: 'run_cancelled';
       runId: string;
       reason: string;
-    };
+    }
+  | AgentStatusEvent
+  | AgentToolEvent
+  | AgentContentEvent
+  | AgentDoneEvent
+  | AgentErrorEvent;
 
 export interface ToolExecutionContext {
   userId: string;
@@ -128,6 +196,7 @@ export interface RunAgentTurnParams {
   allowedOrigins?: string[];
   signal?: AbortSignal;
   onEvent?: (event: AgentStreamEvent) => void;
+  agentEvents?: import('./agent-events').AgentEventEmitter;
 }
 
 export interface RunAgentTurnResult {

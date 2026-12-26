@@ -55,6 +55,7 @@ import {
   type ProductSearchResult,
 } from './web-search';
 import { ToolRegistry } from './tool-registry';
+import { AgentEventEmitter } from './agent-events';
 
 const NO_EVIDENCE_ANSWER =
   "I couldn't find relevant supporting evidence in the selected EMPIRIC sources. I can't draw a reliable conclusion yet. Try another supported source or analyze a product with collected reviews.";
@@ -830,7 +831,17 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
       if (idemKey) {
         const cached = this.idempotencyCache.get(idemKey);
         if (cached) {
-          params.onEvent?.({ type: 'assistant_completed', ...cached });
+          const replayEmitter =
+            params.agentEvents ??
+            new AgentEventEmitter({
+              runId: cached.runId,
+              conversationId: params.conversation.id,
+              sink: params.onEvent,
+            });
+          replayEmitter.forward({
+            type: 'assistant_completed',
+            ...cached,
+          } as unknown as AgentStreamEvent);
           return { ...cached, idempotentReplay: true };
         }
       }
@@ -849,13 +860,14 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
         controller: runController,
       });
 
-      const emit = (event: AgentStreamEvent) => {
-        try {
-          params.onEvent?.(event);
-        } catch {
-          // Never fail turn execution if UI listener disconnects
-        }
-      };
+      const emitter =
+        params.agentEvents ??
+        new AgentEventEmitter({
+          runId,
+          conversationId: params.conversation.id,
+          sink: params.onEvent,
+        });
+      const emit = (event: AgentStreamEvent) => emitter.forward(event);
 
       emit({
         type: 'run_started',
@@ -1271,6 +1283,10 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
                 .filter((event) => event.name !== 'evidence')
                 .map((event) => `${event.name}: ${event.summary}`),
             ],
+            activityEvents:
+              params.direct && (params.trace?.length ?? 0) === 0 && toolEvents.length === 0
+                ? []
+                : emitter.getActivityEvents(),
             context: params.context ?? '',
             key: params.idempotencyKey ?? null,
             productIds: Array.from(new Set([...params.productIds, ...discoveredProductIds])),

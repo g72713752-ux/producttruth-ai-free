@@ -14,6 +14,10 @@ export default defineConfig({
               find: /^@producttruth\/([a-z-]+)$/,
               replacement: process.cwd() + '/packages/$1/src/index.ts',
             },
+            {
+              find: /^@\/(.+)$/,
+              replacement: process.cwd() + '/apps/web/$1',
+            },
           ],
         },
         test: {
@@ -37,6 +41,10 @@ export default defineConfig({
             {
               find: /^@producttruth\/([a-z-]+)$/,
               replacement: process.cwd() + '/packages/$1/src/index.ts',
+            },
+            {
+              find: /^@\/(.+)$/,
+              replacement: process.cwd() + '/apps/web/$1',
             },
           ],
         },

@@ -14,6 +14,12 @@ import {
   BookOpen,
 } from 'lucide-react';
 import { Star } from './visual';
+import {
+  AgentActivityDrawer,
+  activityStateFromEvents,
+  activityStateFromLegacyTrace,
+} from './activity';
+import { shouldShowCompletedActivity } from '@/lib/agent-activity';
 export type Citation = {
   reviewId: string;
   originalId?: string;
@@ -31,7 +37,7 @@ export type Message = {
   id: string;
   content: string;
   citations: Citation[];
-  model_metadata?: { trace?: string[]; model?: string };
+  model_metadata?: { trace?: string[]; model?: string; activityEvents?: unknown[] };
 };
 export function exportReport(messages: Message[]) {
   const text = messages
@@ -74,15 +80,26 @@ export function Entry({
   retry,
   edit,
   feedback,
+  initialActivityExpanded = false,
 }: {
   message: Message;
   retry: () => void;
   edit: () => void;
   feedback: (v: string) => Promise<void>;
+  initialActivityExpanded?: boolean;
 }) {
   const [copied, setCopied] = useState(false),
-    [vote, setVote] = useState('');
+    [vote, setVote] = useState(''),
+    [activityOpen, setActivityOpen] = useState(initialActivityExpanded);
   const rows = m.citations ?? [];
+  const completedActivity =
+    Array.isArray(m.model_metadata?.activityEvents) && m.model_metadata.activityEvents.length
+      ? activityStateFromEvents(m.model_metadata.activityEvents, m.id)
+      : activityStateFromLegacyTrace(m.model_metadata?.trace ?? [], m.id);
+  const showActivity = Boolean(
+    completedActivity &&
+    (shouldShowCompletedActivity(completedActivity) || (m.model_metadata?.trace?.length ?? 0) > 0),
+  );
   const markdown = (
     <Markdown
       remarkPlugins={[remarkGfm]}
@@ -144,7 +161,12 @@ export function Entry({
         <Star size={24} />
         EMPIRIC
       </header>
-      {!!m.model_metadata?.trace?.length && <Activity trace={m.model_metadata.trace} />}
+      {showActivity && completedActivity && (
+        <AgentActivityDrawer
+          state={{ ...completedActivity, expanded: activityOpen }}
+          onToggle={() => setActivityOpen((open) => !open)}
+        />
+      )}
       <article>{markdown}</article>
       {!!rows.length && (
         <details className="records">

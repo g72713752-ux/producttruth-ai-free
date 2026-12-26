@@ -7,6 +7,8 @@ import {
   type Progress,
 } from '../agent-runtime/research-workflow';
 import { journal } from '../agent-runtime/journal';
+import { agentRunHub, eventIdOf } from '../agent-runtime/agent-events';
+import type { AgentStreamEvent } from '../agent-runtime/agent.types';
 import { sample } from '../evidence/research';
 import {
   Body,
@@ -14,6 +16,7 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  Headers,
   HttpException,
   Logger,
   NotFoundException,
@@ -184,9 +187,145 @@ export class AssistantController {
   stop(@CurrentUser() u: AuthUserContext, @Param('id') id: string) {
     const task = active.get(id);
     if (!task || task.user !== u.userId) throw new NotFoundException();
+    this.logger.log(
+      JSON.stringify({ event: 'agent.cancel.requested', runId: id, userId: u.userId }),
+    );
     task.abort.abort();
     this.agentRuntime.cancelRun(u.userId, id);
     return { cancelled: true };
+  }
+
+  @Get('runs/:id/stream')
+  @ApiOperation({ summary: 'Resume an authenticated agent run event stream from Last-Event-ID' })
+  async resumeRunStream(
+    @CurrentUser() u: AuthUserContext,
+    @Param('id') id: string,
+    @Query('lastEventId') queryLastEventId: string | undefined,
+    @Headers('last-event-id') headerLastEventId: string | undefined,
+    @Res() response: Response,
+  ): Promise<void> {
+    const run = await journal.read(u.userId, 'run', id);
+    const activeTask = active.get(id);
+    if (Object.keys(run).length === 0 && !agentRunHub.has(id, u.userId) && !activeTask) {
+      throw new NotFoundException({ errorCode: 'RUN_NOT_FOUND', message: 'Run not found.' });
+    }
+    if (activeTask && activeTask.user !== u.userId) {
+      throw new ForbiddenException({ errorCode: 'FORBIDDEN', message: 'Access denied.' });
+    }
+    const lastEventId =
+      (queryLastEventId || headerLastEventId || '').trim().slice(0, 200) || undefined;
+    response.status(200);
+    response.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    response.setHeader('Cache-Control', 'no-cache, no-transform');
+    response.setHeader('Connection', 'keep-alive');
+    response.setHeader('X-Accel-Buffering', 'no');
+    response.flushHeaders();
+    this.logger.log(
+      JSON.stringify({
+        event: 'agent.stream.resumed',
+        runId: id,
+        userId: u.userId,
+        lastEventId: lastEventId ?? null,
+      }),
+    );
+
+    const writeSse = (event: AgentStreamEvent) => {
+      if (response.writableEnded || response.destroyed) return;
+      const eventId = 'event_id' in event && event.event_id ? String(event.event_id) : '';
+      const idLine = eventId ? `id: ${eventId}\n` : '';
+      response.write(`${idLine}event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+      (response as Response & { flush?: () => void }).flush?.();
+    };
+    const sentIds = new Set<string>();
+    const writeOnce = (event: AgentStreamEvent) => {
+      if (
+        !event ||
+        typeof event !== 'object' ||
+        typeof (event as { type?: unknown }).type !== 'string'
+      )
+        return;
+      const eid = eventIdOf(event);
+      if (eid) {
+        if (sentIds.has(eid)) return;
+        sentIds.add(eid);
+      }
+      writeSse(event);
+    };
+
+    const storedEvents = Array.isArray(run.events) ? (run.events as AgentStreamEvent[]) : [];
+    const startIndex = lastEventId
+      ? storedEvents.findIndex((event) => eventIdOf(event) === lastEventId) + 1
+      : 0;
+    for (let index = startIndex < 0 ? 0 : startIndex; index < storedEvents.length; index += 1) {
+      writeOnce(storedEvents[index]!);
+    }
+    const latestStoredId = storedEvents.length
+      ? eventIdOf(storedEvents[storedEvents.length - 1]!)
+      : lastEventId;
+
+    let finished = false;
+    let cleanup = () => undefined as void;
+    const heartbeat = setInterval(() => {
+      if (!response.writableEnded && !response.destroyed) response.write(': keep-alive\n\n');
+    }, 15_000);
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      clearInterval(heartbeat);
+      cleanup();
+      if (!response.writableEnded && !response.destroyed) response.end();
+      this.logger.log(JSON.stringify({ event: 'agent.stream.closed', runId: id }));
+    };
+    response.flushHeaders();
+    response.on('close', () => {
+      clearInterval(heartbeat);
+      cleanup();
+      this.logger.log(JSON.stringify({ event: 'agent.stream.disconnected', runId: id, finished }));
+    });
+
+    const unsubscribe = agentRunHub.subscribe(
+      id,
+      u.userId,
+      lastEventId ?? latestStoredId,
+      writeOnce,
+      finish,
+    );
+    if (unsubscribe) {
+      cleanup = () => unsubscribe();
+      if (finished) unsubscribe();
+      return;
+    }
+    const terminalState = ['COMPLETED', 'CANCELLED', 'FAILED'].includes(String(run.state));
+    if (terminalState) {
+      finish();
+      return;
+    }
+    if (activeTask && activeTask.user === u.userId) {
+      let pollTimer: ReturnType<typeof setTimeout> | undefined;
+      const poll = async () => {
+        if (finished) return;
+        const latest = await journal.read(u.userId, 'run', id);
+        const events = Array.isArray(latest.events) ? (latest.events as AgentStreamEvent[]) : [];
+        for (const event of events) writeOnce(event);
+        const done = ['COMPLETED', 'CANCELLED', 'FAILED'].includes(String(latest.state));
+        if (done || !active.get(id)) finish();
+        else pollTimer = setTimeout(() => void poll(), 400);
+      };
+      cleanup = () => {
+        if (pollTimer) clearTimeout(pollTimer);
+      };
+      void poll();
+      return;
+    }
+    writeOnce({
+      type: 'error',
+      event_id: `evt_resume_${id.slice(0, 8)}`,
+      runId: id,
+      code: 'AGENT_EXECUTION_INTERRUPTED',
+      message: 'The operation was interrupted. Please retry.',
+      timestamp: new Date().toISOString(),
+    });
+    finish();
   }
   @Post('manage/:id')
   async manage(@CurrentUser() u: AuthUserContext, @Param('id') id: string, @Body() input: unknown) {
@@ -320,6 +459,13 @@ export class AssistantController {
     response.setHeader('Connection', 'keep-alive');
     response.setHeader('X-Accel-Buffering', 'no');
     response.flushHeaders();
+    this.logger.log(
+      JSON.stringify({
+        event: 'agent.stream.connected',
+        userId: user.userId,
+        conversationId: body.conversationId ?? null,
+      }),
+    );
 
     // Keep the SSE connection alive while long-running agent tools (for example
     // full-review live product analysis) are executing. Without periodic bytes,
@@ -329,35 +475,65 @@ export class AssistantController {
         response.write(': keep-alive\n\n');
       }
     }, 15_000);
+    let finished = false;
+    response.on('close', () => {
+      if (!finished)
+        this.logger.log(
+          JSON.stringify({
+            event: 'agent.stream.disconnected',
+            userId: user.userId,
+            conversationId: body.conversationId ?? null,
+          }),
+        );
+    });
+
+    const writeEvent = (event: AgentStreamEvent) => {
+      if (response.writableEnded || response.destroyed) return;
+      const eventId = 'event_id' in event && event.event_id ? String(event.event_id) : '';
+      const idLine = eventId ? `id: ${eventId}\n` : '';
+      response.write(`${idLine}event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+      (response as Response & { flush?: () => void }).flush?.();
+    };
 
     try {
       await this.ask(user, body, (event) => {
-        response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
-        (response as Response & { flush?: () => void }).flush?.();
+        writeEvent(event as AgentStreamEvent);
       });
+      finished = true;
+      this.logger.log(
+        JSON.stringify({
+          event: 'agent.stream.completed',
+          userId: user.userId,
+          conversationId: body.conversationId ?? null,
+        }),
+      );
     } catch (error) {
       const cancelled =
         error instanceof Error && /\b(?:cancelled|canceled|aborted)\b/i.test(error.message);
       if (cancelled) return;
-      const body = error instanceof HttpException ? error.getResponse() : undefined;
+      const responseBody = error instanceof HttpException ? error.getResponse() : undefined;
       const message =
-        typeof body === 'string'
-          ? body
-          : body && typeof body === 'object' && 'message' in body
-            ? body.message
+        typeof responseBody === 'string'
+          ? responseBody
+          : responseBody && typeof responseBody === 'object' && 'message' in responseBody
+            ? responseBody.message
             : 'Research failed. Please retry.';
       if (!(error instanceof HttpException))
         this.logger.error(
           'Assistant research stream failed.',
           error instanceof Error ? error.stack : undefined,
         );
-      if (!response.writableEnded)
-        response.write(
-          `event: error\ndata: ${JSON.stringify({ type: 'error', statusCode: error instanceof HttpException ? error.getStatus() : 500, message })}\n\n`,
-        );
+      writeEvent({
+        type: 'error',
+        event_id: `evt_err_${Date.now().toString(36)}`,
+        code: 'AGENT_EXECUTION_ERROR',
+        statusCode: error instanceof HttpException ? error.getStatus() : 500,
+        message: typeof message === 'string' ? message : 'Research failed. Please retry.',
+        timestamp: new Date().toISOString(),
+      });
     } finally {
       clearInterval(heartbeat);
-      response.end();
+      if (!response.writableEnded) response.end();
     }
   }
 }

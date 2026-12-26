@@ -38,7 +38,20 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch, ensureCsrfToken, getApiBaseUrl, hasSessionHint } from '@/lib/api-client';
-import { Activity, Entry, exportReport, type Message } from './messages';
+import { Entry, exportReport, type Message } from './messages';
+import { AgentActivityPanel } from './activity';
+import {
+  applyAgentEvent,
+  beginAgentRequest,
+  createAgentActivityState,
+  markInterrupted,
+  markReconnecting,
+  setActivityDisplayMode,
+  setActivityExpanded,
+  type AgentActivityState,
+  type AgentStreamEnvelope,
+} from '@/lib/agent-activity';
+import { resumeAgentRunStream, streamAgentRequest } from '@/lib/agent-stream';
 import { Brand, Star, Waves, SourceLogo } from './visual';
 import './agent.css';
 
@@ -103,10 +116,12 @@ export default function AssistantPage() {
     [product, select] = useState(''),
     [error, setError] = useState(''),
     [work, busy] = useState(false),
-    [progress, steps] = useState<string[]>([]),
+    [activity, setActivity] = useState<AgentActivityState>(() => createAgentActivityState()),
     [delta, stream] = useState(''),
     [run, setRun] = useState(''),
     [pending, setPending] = useState('');
+  const runSessionSaved = useRef('');
+  const activityExpandedRef = useRef(false);
   const retryKey = useRef<{ id: string; question: string; key: string } | undefined>(undefined);
   const input = useRef<HTMLTextAreaElement>(null),
     upload = useRef<HTMLInputElement>(null),
@@ -114,13 +129,59 @@ export default function AssistantPage() {
     scroll = useRef<HTMLDivElement>(null);
   const guest = !user || user.email.endsWith('@guest.invalid');
   const current = chats.find((c) => c.id === id);
-  const empty = !messages.length && !pending;
+  const empty = !messages.length && !pending && activity.lifecycle === 'IDLE';
   const fail = (e: unknown) =>
     setError(e instanceof Error ? e.message : 'Something went wrong. Please retry.');
   async function session() {
     if (!hasSessionHint()) {
       await apiFetch('/auth/guest', { method: 'POST' });
       await refreshSession();
+    }
+  }
+  async function rememberRun(runId: string) {
+    setRun(runId);
+    if (runSessionSaved.current === runId) return;
+    runSessionSaved.current = runId;
+    sessionStorage.setItem('empiric.run', runId);
+    let owner = user?.userId;
+    if (!owner) {
+      try {
+        owner = (await apiFetch<{ user: { userId: string } }>('/auth/me')).user.userId;
+      } catch {
+        owner = undefined;
+      }
+    }
+    if (retryKey.current) {
+      sessionStorage.setItem(
+        'empiric.retry',
+        JSON.stringify({ ...retryKey.current, owner, runId }),
+      );
+    }
+  }
+  async function stopRun() {
+    if (!run) return;
+    try {
+      await api('runs/' + run + '/stop', {});
+      setActivity((prev) => ({
+        ...prev,
+        activeStatus: 'Stopping...',
+      }));
+    } catch (e) {
+      fail(e);
+    }
+  }
+  function applyContentDelta(event: { delta?: string; replace?: boolean }) {
+    if (typeof event.delta !== 'string') return;
+    stream((current) => (event.replace ? event.delta! : current + event.delta));
+  }
+  function handleStreamEvent(event: AgentStreamEnvelope) {
+    setActivity((prev) => applyAgentEvent(prev, event));
+    if (typeof event.runId === 'string' && event.runId) void rememberRun(event.runId);
+    if (typeof event.event_id === 'string' && event.event_id) {
+      sessionStorage.setItem('empiric.lastEventId', event.event_id);
+    }
+    if (event.type === 'content' || event.type === 'assistant_delta') {
+      applyContentDelta(event as { delta?: string; replace?: boolean });
     }
   }
   async function load() {
@@ -143,6 +204,8 @@ export default function AssistantPage() {
     setQuery('');
     select('');
     setFile(undefined);
+    activityExpandedRef.current = false;
+    setActivity(createAgentActivityState(cid || null));
     localStorage.setItem('empiric.chat', cid);
     setTimeout(() => {
       bottom.current?.scrollIntoView();
@@ -158,32 +221,63 @@ export default function AssistantPage() {
     const cid = localStorage.getItem('empiric.chat');
     if (!cid) return;
     await openChat(cid);
-    const key = sessionStorage.getItem('empiric.run');
-    if (!key) return;
+    const runId = sessionStorage.getItem('empiric.run');
+    if (!runId) return;
     const draft = JSON.parse(sessionStorage.getItem('empiric.retry') || 'null');
-    if (draft?.id !== cid || draft?.owner !== user?.userId) return;
+    if (draft?.id && draft.id !== cid) return;
+    if (draft?.owner && user?.userId && draft.owner !== user.userId) return;
     busy(true);
+    setRun(runId);
+    setActivity({
+      ...createAgentActivityState(cid),
+      lifecycle: 'RECONNECTING',
+      isAgentRunning: true,
+      activeStatus: 'Reconnecting...',
+      runId,
+    });
     try {
-      for (let i = 0; i < 120; i++) {
-        const r = await api<{ running: boolean; state: string; trace: string[] }>('runs/' + key);
-        if (!r.running) {
-          const data = await api<{ messages: Message[] }>('conversations/' + cid);
-          setMessages(data.messages);
-          if (r.state !== 'COMPLETED') {
-            retryKey.current = draft;
-            setQuery(draft.question);
-            setError('Research interrupted. Resubmit the question to continue.');
-          } else sessionStorage.removeItem('empiric.retry');
-          sessionStorage.removeItem('empiric.run');
-          return;
+      const result = await resumeAgentRunStream({
+        baseUrl: getApiBaseUrl(),
+        runId,
+        lastEventId: sessionStorage.getItem('empiric.lastEventId'),
+        callbacks: {
+          onEvent: (event) => handleStreamEvent(event),
+          onReconnecting: () => setActivity((prev) => markReconnecting(prev)),
+          onReconnected: () =>
+            setActivity((prev) => ({
+              ...prev,
+              lifecycle: 'AGENT_RUNNING',
+              activeStatus: 'Resuming your request...',
+            })),
+          onInterrupted: (message) => setActivity((prev) => markInterrupted(prev, message)),
+        },
+      });
+      if (result.completed) {
+        const data = await api<{ messages: Message[] }>('conversations/' + cid);
+        setMessages(data.messages);
+        setActivity(createAgentActivityState(cid));
+      } else if (result.cancelled) {
+        const data = await api<{ messages: Message[] }>('conversations/' + cid);
+        setMessages(data.messages);
+        if (draft?.question) setQuery(draft.question);
+      } else {
+        if (draft?.question) {
+          retryKey.current = draft;
+          setQuery(draft.question);
         }
-        setRun(key);
-        steps(r.trace || []);
-        await new Promise((r) => setTimeout(r, 1200));
+        setError('Research interrupted. Resubmit the question to continue.');
+        setActivity((prev) =>
+          markInterrupted(prev, result.errorMessage ?? 'Research interrupted. Please retry.'),
+        );
       }
+      sessionStorage.removeItem('empiric.run');
+      sessionStorage.removeItem('empiric.retry');
+      sessionStorage.removeItem('empiric.lastEventId');
     } finally {
       busy(false);
       setRun('');
+      setPending('');
+      stream('');
     }
   }
   useEffect(() => {
@@ -276,19 +370,23 @@ export default function AssistantPage() {
     if (!question || work || loading) return;
     setError('');
     busy(true);
-    steps([]);
     stream('');
     setPending(question);
     setMenu('');
     setQuery('');
+    runSessionSaved.current = '';
+    activityExpandedRef.current = false;
+    sessionStorage.removeItem('empiric.lastEventId');
+    setActivity(beginAgentRequest(createAgentActivityState(id || null), id || null));
     let cid = id;
-    let done = false;
+    let completed = false;
     try {
       await session();
       if (!cid) {
         cid = (await api<Chat>('conversations', { title: question.slice(0, 76) })).id;
         setId(cid);
         localStorage.setItem('empiric.chat', cid);
+        setActivity((prev) => ({ ...prev, conversationId: cid }));
       }
       const existing = retryKey.current;
       const key =
@@ -303,93 +401,39 @@ export default function AssistantPage() {
         file,
       };
       const csrfToken = await ensureCsrfToken();
-      const response = await fetch(getApiBaseUrl() + '/assistant/ask/stream', {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-csrf-token': csrfToken,
-        },
-        body: JSON.stringify(payload),
+      const result = await streamAgentRequest({
+        baseUrl: getApiBaseUrl(),
+        payload,
+        csrfToken,
+        onEvent: (event) => handleStreamEvent(event),
+        onReconnecting: () => setActivity((prev) => markReconnecting(prev)),
+        onReconnected: () =>
+          setActivity((prev) => ({
+            ...prev,
+            lifecycle: 'AGENT_RUNNING',
+            activeStatus: 'Resuming your request...',
+          })),
+        onInterrupted: (message) => setActivity((prev) => markInterrupted(prev, message)),
       });
-      if (response.status === 400)
-        throw Error('Check the question or file, and remove any sensitive details.');
-      if (!response.ok || !response.body)
+      if (result.cancelled) {
+        const data = await api<{ messages: Message[] }>('conversations/' + cid);
+        retryKey.current = undefined;
+        setMessages(data.messages);
+        setQuery(question);
+      } else if (!result.completed) {
         throw Error(
-          response.status === 401
-            ? 'Session expired. Please sign in again.'
-            : 'Check the message or attachment and retry.',
+          result.errorMessage ?? 'Research interrupted. Check the conversation and retry.',
         );
-      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-      let buffer = '';
-      let stopped = false;
-      while (true) {
-        const part = await reader.read();
-        if (part.done) break;
-        buffer += part.value;
-        const chunks = buffer.split('\n\n');
-        buffer = chunks.pop() || '';
-        for (const block of chunks) {
-          const data = block.split('\n').find((l) => l.startsWith('data: '));
-          if (!data) continue;
-          const e = JSON.parse(data.slice(6));
-          if (e.type === 'error')
-            throw Error(
-              typeof e.message === 'string'
-                ? e.message
-                : Array.isArray(e.message)
-                  ? e.message.join(' ')
-                  : 'Research failed. Please retry.',
-            );
-          if (e.type === 'progress') {
-            steps((arr) => [...arr, e.label]);
-            setRun(e.runId);
-            if (sessionStorage.getItem('empiric.run') === e.runId) continue;
-            sessionStorage.setItem('empiric.run', e.runId);
-            sessionStorage.setItem(
-              'empiric.retry',
-              JSON.stringify({
-                ...retryKey.current,
-                owner:
-                  user?.userId ??
-                  (await apiFetch<{ user: { userId: string } }>('/auth/me')).user.userId,
-              }),
-            );
-          }
-          if (e.type === 'assistant_delta') stream((t) => (e.replace ? e.delta : t + e.delta));
-          if (
-            e.type === 'tool_call_started' &&
-            !['evidence', 'session_search', 'memory'].includes(e.name)
-          ) {
-            steps((arr) => [...arr, `Using ${e.name}…`]);
-            setRun(e.runId);
-          }
-          if (
-            e.type === 'tool_call_finished' &&
-            !['evidence', 'session_search', 'memory'].includes(e.name)
-          ) {
-            steps((arr) => [
-              ...arr,
-              `${e.name}: ${e.success ? e.summary : `failed — ${e.summary}`}`,
-            ]);
-          }
-          if (e.type === 'assistant_completed') done = true;
-          if (e.type === 'run_cancelled') stopped = true;
-        }
+      } else {
+        const data = await api<{ messages: Message[] }>('conversations/' + cid);
+        retryKey.current = undefined;
+        setMessages(data.messages);
+        setFile(undefined);
+        await load();
+        completed = true;
       }
-      if (!done)
-        throw Error(
-          stopped
-            ? 'Research stopped. You can edit or resubmit.'
-            : 'Research interrupted. Check the conversation and retry.',
-        );
-      const data = await api<{ messages: Message[] }>('conversations/' + cid);
-      retryKey.current = undefined;
-      setMessages(data.messages);
-      setFile(undefined);
-      await load();
     } catch (e) {
-      if (!done) setQuery(question);
+      setQuery(question);
       fail(e);
     } finally {
       busy(false);
@@ -398,6 +442,10 @@ export default function AssistantPage() {
       stream('');
       sessionStorage.removeItem('empiric.run');
       sessionStorage.removeItem('empiric.retry');
+      sessionStorage.removeItem('empiric.lastEventId');
+      if (completed) {
+        setActivity((prev) => createAgentActivityState(prev.conversationId ?? cid ?? null));
+      }
       setTimeout(() => {
         const last = scroll.current?.querySelector('.userline:last-of-type');
         if (last) last.scrollIntoView({ block: 'start' });
@@ -643,6 +691,7 @@ export default function AssistantPage() {
                 <Entry
                   key={m.id}
                   message={m}
+                  initialActivityExpanded={i === messages.length - 1 && activityExpandedRef.current}
                   edit={() => {
                     setQuery(m.content);
                     input.current?.focus();
@@ -656,7 +705,24 @@ export default function AssistantPage() {
                   <div>{pending}</div>
                 </div>
               )}
-              {work && progress.length > 0 && <Activity trace={progress} running />}
+              {(work ||
+                ['FAILED', 'CANCELLED', 'INTERRUPTED', 'RECONNECTING'].includes(
+                  activity.lifecycle,
+                )) &&
+                activity.lifecycle !== 'IDLE' && (
+                  <AgentActivityPanel
+                    state={activity}
+                    onToggle={() =>
+                      setActivity((prev) => {
+                        const next = !prev.expanded;
+                        activityExpandedRef.current = next;
+                        return setActivityExpanded(prev, next);
+                      })
+                    }
+                    onCancel={run ? () => void stopRun() : undefined}
+                    onSetMode={(mode) => setActivity((prev) => setActivityDisplayMode(prev, mode))}
+                  />
+                )}
               {delta && <article>{delta}</article>}
               {!work && messages.at(-1)?.citations?.length ? (
                 <div className="follow">
@@ -754,7 +820,7 @@ export default function AssistantPage() {
                     title="Stop generation"
                     className="submit"
                     disabled={!run}
-                    onClick={() => api('runs/' + run + '/stop', {}).catch(fail)}
+                    onClick={() => void stopRun()}
                   >
                     <Square size={14} fill="currentColor" />
                   </button>
