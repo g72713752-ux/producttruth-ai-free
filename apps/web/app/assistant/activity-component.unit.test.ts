@@ -11,6 +11,7 @@ import {
 import {
   beginAgentRequest,
   createAgentActivityState,
+  formatActivityDuration,
   setActivityExpanded,
   type AgentActivityState,
 } from '@/lib/agent-activity';
@@ -182,6 +183,66 @@ describe('Agent activity UI components', () => {
     expect(html).toContain('Extracting customer reviews...');
     expect(html).toContain('240 of 1,000 reviews');
     expect(html).toContain('Timeline view');
+  });
+
+  it('reconstructs persisted activity duration from real event timestamps without adding days', () => {
+    const persisted = activityStateFromEvents(
+      [
+        {
+          type: 'status',
+          event_id: 'p1',
+          phase: 'model',
+          state: 'running',
+          text: 'Generating response...',
+          timestamp: '2026-12-26T15:03:43.000Z',
+          sequence: 1,
+        },
+        {
+          type: 'tool',
+          event_id: 'p2',
+          operation_id: 'op-1',
+          tool_id: 'op-1',
+          tool_name: 'analyze_product',
+          display_name: 'Product Analysis',
+          phase: 'analyze',
+          state: 'failed',
+          text: 'Product analysis failed',
+          timestamp: '2026-12-26T15:11:27.000Z',
+          sequence: 2,
+        },
+        {
+          type: 'status',
+          event_id: 'p3',
+          phase: 'respond',
+          state: 'running',
+          text: 'Writing your response...',
+          timestamp: '2026-12-26T15:12:17.000Z',
+          sequence: 3,
+        },
+      ],
+      'msg-persisted',
+    )!;
+    expect(persisted.executionCompletedAt).toBe('2026-12-26T15:12:17.000Z');
+    expect(
+      formatActivityDuration(persisted.executionStartedAt, persisted.executionCompletedAt),
+    ).toBe('8m 34s');
+
+    const withExplicitCompletion = activityStateFromEvents(
+      [
+        {
+          type: 'status',
+          event_id: 'e1',
+          phase: 'model',
+          state: 'running',
+          text: 'Generating response...',
+          timestamp: '2026-12-26T15:03:43.000Z',
+          sequence: 1,
+        },
+      ],
+      'msg-explicit',
+      '2026-12-26T15:04:00.000Z',
+    )!;
+    expect(withExplicitCompletion.executionCompletedAt).toBe('2026-12-26T15:04:00.000Z');
   });
 
   it('hides completed activity history for simple fast conversations without tools', () => {

@@ -127,7 +127,6 @@ export class ProductIntelligencePipeline {
     const results: ReviewSentimentResult[] = [];
     const largeSet = eligible.length > 120;
     const batchSize = largeSet ? 40 : eligible.length > 25 ? 15 : 5;
-    const chunkSize = largeSet ? 5 : eligible.length > 25 ? 3 : 2;
     const nowIso = new Date().toISOString();
 
     const batches: IntelligenceReviewRecord[][] = [];
@@ -136,55 +135,49 @@ export class ProductIntelligencePipeline {
     }
 
     let completedSentimentBatches = 0;
-    for (let b = 0; b < batches.length; b += chunkSize) {
-      const chunk = batches.slice(b, b + chunkSize);
-      const responses = await Promise.all(
-        chunk.map((batch) =>
-          this.aiProvider
-            .generateStructured({
-              taskType: 'SENTIMENT_CLASSIFICATION',
-              promptVersion: PROMPT_VERSIONS.SENTIMENT,
-              maxTokens: 8192,
-              systemInstruction: buildSentimentSystemPrompt(),
-              userPayload: wrapUntrustedReviewPayload({
-                reviews: batch.map((r) => ({
-                  reviewId: r.id,
-                  title: r.title,
-                  text: r.text,
-                  rating: r.rating,
-                  ratingScale: r.ratingScale,
-                })),
-              }),
-              schema: SentimentClassificationOutputSchema,
-            })
-            .then((aiResult) => ({ batch, aiResult })),
-        ),
-      );
+    // Run one batch at a time. Free/live OpenAI-compatible providers frequently
+    // rate-limit bursts of concurrent requests; serial batches keep analysis
+    // reliable while still reporting real per-batch progress.
+    for (const batch of batches) {
+      const aiResult = await this.aiProvider.generateStructured({
+        taskType: 'SENTIMENT_CLASSIFICATION',
+        promptVersion: PROMPT_VERSIONS.SENTIMENT,
+        maxTokens: 8192,
+        systemInstruction: buildSentimentSystemPrompt(),
+        userPayload: wrapUntrustedReviewPayload({
+          reviews: batch.map((r) => ({
+            reviewId: r.id,
+            title: r.title,
+            text: r.text,
+            rating: r.rating,
+            ratingScale: r.ratingScale,
+          })),
+        }),
+        schema: SentimentClassificationOutputSchema,
+      });
 
-      for (const { batch, aiResult } of responses) {
-        this.executions.push({
-          taskType: aiResult.taskType,
+      this.executions.push({
+        taskType: aiResult.taskType,
+        providerId: aiResult.providerId,
+        model: aiResult.model,
+        promptVersion: aiResult.promptVersion,
+        durationMs: aiResult.durationMs,
+        totalTokens: aiResult.tokenUsage?.totalTokens ?? 0,
+        estimatedCostUsd: aiResult.estimatedCostUsd ?? 0,
+      });
+
+      const allowedIds = new Set(batch.map((item) => item.id));
+      for (const item of aiResult.data.items) {
+        if (!allowedIds.has(item.reviewId)) continue;
+        results.push({
+          ...item,
           providerId: aiResult.providerId,
           model: aiResult.model,
           promptVersion: aiResult.promptVersion,
-          durationMs: aiResult.durationMs,
-          totalTokens: aiResult.tokenUsage?.totalTokens ?? 0,
-          estimatedCostUsd: aiResult.estimatedCostUsd ?? 0,
+          analyzedAt: nowIso,
         });
-
-        const allowedIds = new Set(batch.map((item) => item.id));
-        for (const item of aiResult.data.items) {
-          if (!allowedIds.has(item.reviewId)) continue;
-          results.push({
-            ...item,
-            providerId: aiResult.providerId,
-            model: aiResult.model,
-            promptVersion: aiResult.promptVersion,
-            analyzedAt: nowIso,
-          });
-        }
       }
-      completedSentimentBatches += chunk.length;
+      completedSentimentBatches += 1;
       this.onProgress?.({
         taskType: 'SENTIMENT_CLASSIFICATION',
         completedBatches: completedSentimentBatches,
@@ -211,7 +204,6 @@ export class ProductIntelligencePipeline {
     const extractedAll: ExtractedAspectItem[] = [];
     const largeSet = qualified.length > 120;
     const batchSize = largeSet ? 20 : qualified.length > 25 ? 10 : 4;
-    const chunkSize = largeSet ? 5 : qualified.length > 25 ? 3 : 2;
 
     const batches: IntelligenceReviewRecord[][] = [];
     for (let i = 0; i < qualified.length; i += batchSize) {
@@ -219,62 +211,54 @@ export class ProductIntelligencePipeline {
     }
 
     let completedAspectBatches = 0;
-    for (let b = 0; b < batches.length; b += chunkSize) {
-      const chunk = batches.slice(b, b + chunkSize);
-      const responses = await Promise.all(
-        chunk.map((batch) =>
-          this.aiProvider
-            .generateStructured({
-              taskType: 'ASPECT_EXTRACTION',
-              promptVersion: PROMPT_VERSIONS.ASPECTS,
-              maxTokens: 8192,
-              systemInstruction: buildAspectSystemPrompt(taxonomy),
-              userPayload: wrapUntrustedReviewPayload({
-                taxonomy,
-                reviews: batch.map((r) => ({
-                  reviewId: r.id,
-                  title: r.title,
-                  text: r.text,
-                  rating: r.rating,
-                  ratingScale: r.ratingScale,
-                })),
-              }),
-              schema: AspectExtractionOutputSchema,
-            })
-            .then((aiResult) => ({ batch, aiResult })),
-        ),
-      );
+    // Serialize aspect batches for the same rate-limit safety as sentiment batches.
+    for (const batch of batches) {
+      const aiResult = await this.aiProvider.generateStructured({
+        taskType: 'ASPECT_EXTRACTION',
+        promptVersion: PROMPT_VERSIONS.ASPECTS,
+        maxTokens: 8192,
+        systemInstruction: buildAspectSystemPrompt(taxonomy),
+        userPayload: wrapUntrustedReviewPayload({
+          taxonomy,
+          reviews: batch.map((r) => ({
+            reviewId: r.id,
+            title: r.title,
+            text: r.text,
+            rating: r.rating,
+            ratingScale: r.ratingScale,
+          })),
+        }),
+        schema: AspectExtractionOutputSchema,
+      });
 
-      for (const { batch, aiResult } of responses) {
-        this.executions.push({
-          taskType: aiResult.taskType,
-          providerId: aiResult.providerId,
-          model: aiResult.model,
-          promptVersion: aiResult.promptVersion,
-          durationMs: aiResult.durationMs,
-          totalTokens: aiResult.tokenUsage?.totalTokens ?? 0,
-          estimatedCostUsd: aiResult.estimatedCostUsd ?? 0,
-        });
+      this.executions.push({
+        taskType: aiResult.taskType,
+        providerId: aiResult.providerId,
+        model: aiResult.model,
+        promptVersion: aiResult.promptVersion,
+        durationMs: aiResult.durationMs,
+        totalTokens: aiResult.tokenUsage?.totalTokens ?? 0,
+        estimatedCostUsd: aiResult.estimatedCostUsd ?? 0,
+      });
 
-        const allowedIds = new Set(batch.map((item) => item.id));
-        const allowedAspects = new Set(taxonomy);
+      const allowedIds = new Set(batch.map((item) => item.id));
+      const allowedAspects = new Set(taxonomy);
 
-        for (const item of aiResult.data.items) {
-          if (!allowedIds.has(item.reviewId)) continue;
-          for (const asp of item.aspects) {
-            if (!allowedAspects.has(asp.normalizedAspect)) continue;
-            extractedAll.push({
-              reviewId: item.reviewId,
-              normalizedAspect: asp.normalizedAspect,
-              originalWording: asp.originalWording,
-              sentimentLabel: asp.sentimentLabel,
-              evidenceSnippet: asp.evidenceSnippet,
-              confidence: asp.confidence,
-            });
-          }
+      for (const item of aiResult.data.items) {
+        if (!allowedIds.has(item.reviewId)) continue;
+        for (const asp of item.aspects) {
+          if (!allowedAspects.has(asp.normalizedAspect)) continue;
+          extractedAll.push({
+            reviewId: item.reviewId,
+            normalizedAspect: asp.normalizedAspect,
+            originalWording: asp.originalWording,
+            sentimentLabel: asp.sentimentLabel,
+            evidenceSnippet: asp.evidenceSnippet,
+            confidence: asp.confidence,
+          });
         }
       }
-      completedAspectBatches += chunk.length;
+      completedAspectBatches += 1;
       this.onProgress?.({
         taskType: 'ASPECT_EXTRACTION',
         completedBatches: completedAspectBatches,

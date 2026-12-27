@@ -67,6 +67,74 @@ describe('ProductIntelligencePipeline & AI Providers', () => {
     expect(strength?.evidenceSnippets.length).toBeGreaterThan(0);
   });
 
+  it('serializes live AI batches instead of sending concurrent requests that trigger HTTP 429s', async () => {
+    const reviews = Array.from({ length: 10 }, (_, index) => ({
+      id: `SERIAL-${index + 1}`,
+      title: `Review ${index + 1}`,
+      text: `Battery and sound quality notes for review ${index + 1}`,
+      rating: index % 2 === 0 ? 5 : 2,
+      ratingScale: 5,
+      reviewDate: '2026-11-01T00:00:00.000Z',
+      qualityClassification: 'QUALIFIED' as const,
+      qualityReasonCodes: [],
+    }));
+    let active = 0;
+    let maxActive = 0;
+    let calls = 0;
+    const progress: Array<{ completedBatches: number; totalBatches: number }> = [];
+    const provider = {
+      providerId: 'serial-test',
+      async generateStructured() {
+        active++;
+        maxActive = Math.max(maxActive, active);
+        calls++;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        active--;
+        return {
+          providerId: 'serial-test',
+          model: 'serial-model',
+          promptVersion: 'v1',
+          taskType: 'SENTIMENT_CLASSIFICATION' as const,
+          data: {
+            items: reviews.map((review) => ({
+              reviewId: review.id,
+              sentimentLabel: review.rating >= 4 ? ('POSITIVE' as const) : ('NEGATIVE' as const),
+              positiveProb: review.rating >= 4 ? 0.9 : 0.1,
+              neutralProb: 0.05,
+              negativeProb: review.rating >= 4 ? 0.05 : 0.85,
+              confidence: 0.9,
+            })),
+          },
+          durationMs: 5,
+          validationStatus: 'VALID' as const,
+        };
+      },
+      async healthCheck() {
+        return {
+          providerId: 'serial-test',
+          healthy: true,
+          mode: 'live' as const,
+          message: 'ok',
+          checkedAt: new Date().toISOString(),
+        };
+      },
+    };
+    const pipeline = new ProductIntelligencePipeline(provider as never, (event) => {
+      progress.push({
+        completedBatches: event.completedBatches,
+        totalBatches: event.totalBatches,
+      });
+    });
+    const sentiments = await pipeline.runSentimentAnalysis(reviews);
+    expect(sentiments).toHaveLength(10);
+    expect(calls).toBe(2);
+    expect(maxActive).toBe(1);
+    expect(progress).toEqual([
+      { completedBatches: 1, totalBatches: 2 },
+      { completedBatches: 2, totalBatches: 2 },
+    ]);
+  });
+
   it('rejects prompt injection attempts and invalid AI JSON outputs', async () => {
     const pipeline = new ProductIntelligencePipeline(new MockAIProvider());
     const injected = [

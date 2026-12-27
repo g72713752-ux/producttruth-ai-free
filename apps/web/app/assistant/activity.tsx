@@ -508,12 +508,20 @@ export function AgentActivityPanel({
 export function activityStateFromEvents(
   events: unknown[],
   messageId: string,
+  completedAt?: string | null,
 ): AgentActivityState | null {
   if (!Array.isArray(events) || events.length === 0) return null;
   let state = createAgentActivityState();
   let applied = false;
+  let latestEventTimestamp: string | null = null;
   for (const event of events) {
     if (!event || typeof event !== 'object') continue;
+    const timestamp = (event as { timestamp?: unknown }).timestamp;
+    if (typeof timestamp === 'string' && !Number.isNaN(Date.parse(timestamp))) {
+      if (!latestEventTimestamp || Date.parse(timestamp) > Date.parse(latestEventTimestamp)) {
+        latestEventTimestamp = timestamp;
+      }
+    }
     const next = applyAgentEvent(state, event);
     if (next !== state) {
       applied = true;
@@ -521,12 +529,22 @@ export function activityStateFromEvents(
     }
   }
   if (!applied) return null;
-  return settlePersistedActivity({
-    ...state,
-    expanded: false,
-    activeStatus: state.lifecycle === 'CANCELLED' ? 'Stopped' : null,
-    conversationId: state.conversationId ?? messageId,
-  });
+  const resolvedCompletedAt =
+    state.executionCompletedAt ??
+    (completedAt && !Number.isNaN(Date.parse(completedAt)) ? completedAt : null) ??
+    latestEventTimestamp ??
+    state.executionStartedAt ??
+    new Date().toISOString();
+  return settlePersistedActivity(
+    {
+      ...state,
+      expanded: false,
+      executionCompletedAt: resolvedCompletedAt,
+      activeStatus: state.lifecycle === 'CANCELLED' ? 'Stopped' : null,
+      conversationId: state.conversationId ?? messageId,
+    },
+    resolvedCompletedAt,
+  );
 }
 
 export function activityStateFromLegacyTrace(

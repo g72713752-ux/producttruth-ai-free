@@ -287,8 +287,14 @@ export function markInterrupted(
   });
 }
 
-export function settlePersistedActivity(state: AgentActivityState): AgentActivityState {
-  const timestamp = state.executionCompletedAt ?? new Date().toISOString();
+export function settlePersistedActivity(
+  state: AgentActivityState,
+  completedAt?: string | null,
+): AgentActivityState {
+  const timestamp =
+    state.executionCompletedAt ??
+    (completedAt && !Number.isNaN(Date.parse(completedAt)) ? completedAt : null) ??
+    new Date().toISOString();
   if (state.lifecycle === 'CANCELLED') {
     return deriveState({
       ...settleRunningActivity(state, 'cancelled', timestamp),

@@ -1309,6 +1309,7 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
               params.direct && (params.trace?.length ?? 0) === 0 && toolEvents.length === 0
                 ? []
                 : emitter.getActivityEvents(),
+            activityCompletedAt: new Date().toISOString(),
             context: params.context ?? '',
             key: params.idempotencyKey ?? null,
             productIds: Array.from(new Set([...params.productIds, ...discoveredProductIds])),

@@ -37,7 +37,12 @@ export type Message = {
   id: string;
   content: string;
   citations: Citation[];
-  model_metadata?: { trace?: string[]; model?: string; activityEvents?: unknown[] };
+  model_metadata?: {
+    trace?: string[];
+    model?: string;
+    activityEvents?: unknown[];
+    activityCompletedAt?: string;
+  };
 };
 export function exportReport(messages: Message[]) {
   const text = messages
@@ -94,7 +99,11 @@ export function Entry({
   const rows = m.citations ?? [];
   const completedActivity =
     Array.isArray(m.model_metadata?.activityEvents) && m.model_metadata.activityEvents.length
-      ? activityStateFromEvents(m.model_metadata.activityEvents, m.id)
+      ? activityStateFromEvents(
+          m.model_metadata.activityEvents,
+          m.id,
+          m.model_metadata.activityCompletedAt,
+        )
       : activityStateFromLegacyTrace(m.model_metadata?.trace ?? [], m.id);
   const showActivity = Boolean(
     completedActivity &&
