@@ -23,6 +23,8 @@ export interface OpenAICompatibleOptions {
   model?: string;
   timeoutMs?: number;
   reasoningEffort?: 'low' | 'medium' | 'high';
+  maxRetries?: number;
+  retryBaseDelayMs?: number;
   fetchImpl?: typeof fetch;
 }
 
@@ -97,6 +99,8 @@ export class OpenAICompatibleAIProvider implements AIProvider {
   private readonly baseUrl: string;
   private readonly model: string;
   private readonly timeoutMs: number;
+  private readonly maxRetries: number;
+  private readonly retryBaseDelayMs: number;
   private readonly fetchImpl: typeof fetch;
 
   constructor(private readonly options: OpenAICompatibleOptions) {
@@ -104,7 +108,17 @@ export class OpenAICompatibleAIProvider implements AIProvider {
     this.baseUrl = (options.baseUrl ?? 'https://api.tokenrouter.com/v1').replace(/\/$/, '');
     this.model = options.model ?? 'deepseek/deepseek-v4.1-flash-1017-free';
     this.timeoutMs = options.timeoutMs ?? 45000;
+    this.maxRetries = Math.max(0, Math.min(options.maxRetries ?? 5, 8));
+    this.retryBaseDelayMs = Math.max(50, options.retryBaseDelayMs ?? 2000);
     this.fetchImpl = options.fetchImpl ?? fetch;
+  }
+
+  private retryDelayMs(attempt: number, response: Response | null): number {
+    const retryAfter = Number(response?.headers?.get?.('retry-after'));
+    if (Number.isFinite(retryAfter) && retryAfter > 0) {
+      return Math.min(retryAfter * 1000, 60_000);
+    }
+    return Math.min(this.retryBaseDelayMs * 2 ** attempt, 45_000);
   }
 
   async generateStructured<T>(request: StructuredAIRequest<T>): Promise<StructuredAIResult<T>> {
@@ -141,7 +155,7 @@ export class OpenAICompatibleAIProvider implements AIProvider {
     ) {
       let response: Response | null = null;
       let lastError: unknown;
-      const maxAttempts = 6;
+      const maxAttempts = this.maxRetries + 1;
       for (let attempt = 0; attempt < maxAttempts; attempt++) {
         try {
           response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
@@ -164,11 +178,7 @@ export class OpenAICompatibleAIProvider implements AIProvider {
             throw err;
           }
         }
-        const retryAfter = Number(response?.headers?.get?.('retry-after'));
-        const waitMs =
-          Number.isFinite(retryAfter) && retryAfter > 0
-            ? Math.min(retryAfter * 1000, 30_000)
-            : Math.min(5000 * 2 ** attempt, 45_000);
+        const waitMs = this.retryDelayMs(attempt, response);
         await new Promise((resolve) => setTimeout(resolve, waitMs));
       }
 
@@ -292,7 +302,8 @@ export class OpenAICompatibleAIProvider implements AIProvider {
 
     let response: Response | null = null;
     let lastError: unknown;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    const maxAttempts = this.maxRetries + 1;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       if (request.signal?.aborted) throw new Error('AI request cancelled.');
       try {
         response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
@@ -304,18 +315,35 @@ export class OpenAICompatibleAIProvider implements AIProvider {
           body: JSON.stringify(requestBody),
           signal: request.signal ?? AbortSignal.timeout(this.timeoutMs),
         });
-        if (response.ok || (response.status !== 429 && response.status < 500) || attempt === 1) {
+        if (
+          response.ok ||
+          (response.status !== 429 && response.status < 500) ||
+          attempt === maxAttempts - 1
+        ) {
           break;
         }
       } catch (err) {
         lastError = err;
         const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err);
         const transient = /timeout|abort|econnreset|fetch failed|network/i.test(msg);
-        if (!transient || attempt === 1) {
+        if (request.signal?.aborted || !transient || attempt === maxAttempts - 1) {
           throw err;
         }
       }
-      await new Promise((r) => setTimeout(r, 1500));
+      const waitMs = this.retryDelayMs(attempt, response);
+      await new Promise((resolve, reject) => {
+        if (request.signal?.aborted) {
+          reject(new Error('AI request cancelled.'));
+          return;
+        }
+        const timer = setTimeout(resolve, waitMs);
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(new Error('AI request cancelled.'));
+        };
+        request.signal?.addEventListener('abort', onAbort, { once: true });
+        setTimeout(() => request.signal?.removeEventListener('abort', onAbort), waitMs + 10);
+      });
     }
 
     if (!response) {

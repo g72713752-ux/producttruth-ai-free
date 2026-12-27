@@ -279,6 +279,40 @@ describe('ProductIntelligencePipeline & AI Providers', () => {
     expect(turn.tokenUsage.totalTokens).toBe(16);
   });
 
+  it('retries agent turns after HTTP 429 with exponential backoff before succeeding', async () => {
+    let calls = 0;
+    const fetchMock = vi.fn(async () => {
+      calls++;
+      if (calls === 1) {
+        return new Response(
+          JSON.stringify({ error: { message: 'Too many requests. Please try again later.' } }),
+          { status: 429, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"answer":"Recovered after retry"}' } }],
+          usage: { prompt_tokens: 5, completion_tokens: 5, total_tokens: 10 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+    const provider = new OpenAICompatibleAIProvider({
+      apiKey: 'sk-test-fake',
+      model: 'deepseek/test-free',
+      maxRetries: 2,
+      retryBaseDelayMs: 1,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    const turn = await provider.generateAgentTurn!({
+      promptVersion: 'assistant-v1.1.0',
+      messages: [{ role: 'user', content: 'hello' }],
+      tools: [],
+    });
+    expect(calls).toBe(2);
+    expect(turn.content).toContain('Recovered after retry');
+  });
+
   it('streams live agent content and assembles streamed tool-call arguments', async () => {
     const encoder = new TextEncoder();
     const stream = new ReadableStream({

@@ -36,6 +36,7 @@ import { AuthGuard, CurrentUser } from '../auth/auth.guards';
 import { DataStoreService } from '../common/data-store.service';
 import type { AuthUserContext } from '../common/data-store.types';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
+import { userFacingAIFailureMessage } from '../common/ai-error-message';
 
 import { PipelineRunnerService } from '../jobs/pipeline-runner.service';
 import { EvidenceService } from '../evidence/evidence.service';
@@ -517,7 +518,7 @@ export class AssistantController {
           ? responseBody
           : responseBody && typeof responseBody === 'object' && 'message' in responseBody
             ? responseBody.message
-            : 'Research failed. Please retry.';
+            : userFacingAIFailureMessage(error);
       if (!(error instanceof HttpException))
         this.logger.error(
           'Assistant research stream failed.',

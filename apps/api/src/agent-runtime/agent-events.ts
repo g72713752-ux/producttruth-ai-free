@@ -504,7 +504,7 @@ export class AgentEventEmitter {
           error_code: 'AGENT_EXECUTION_ERROR',
         });
         this.finishActiveOperations('failed');
-        this.status('error', 'Unable to complete the request', 'failed');
+        this.status('error', event.error || 'Unable to complete the request', 'failed');
         const failure: AgentErrorEvent = {
           type: 'error',
           event_id: this.nextEventId(),

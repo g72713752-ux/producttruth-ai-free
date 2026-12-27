@@ -56,6 +56,7 @@ import {
 } from './web-search';
 import { ToolRegistry } from './tool-registry';
 import { AgentEventEmitter } from './agent-events';
+import { userFacingAIFailureMessage } from '../common/ai-error-message';
 
 const NO_EVIDENCE_ANSWER =
   "I couldn't find relevant supporting evidence in the selected EMPIRIC sources. I can't draw a reliable conclusion yet. Try another supported source or analyze a product with collected reviews.";
@@ -1379,7 +1380,7 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
           emit({
             type: 'run_failed',
             runId,
-            error: 'Research interrupted. Please retry.',
+            error: userFacingAIFailureMessage(err),
           });
         }
         throw err;
