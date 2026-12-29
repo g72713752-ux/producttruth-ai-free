@@ -10,6 +10,38 @@ The Agent can search stored Amazon and Flipkart reviews, compare evidence, answe
 
 The current interface also supports source selection, research on simple text/CSV/JSON/Markdown documents, and user-controlled personal memory. Document passages are user-provided material, not independently verified evidence. Reddit and LinkedIn are planned connectors only and are not available sources.
 
+### Agent Reach integration (Trust Agent)
+
+EMPIRIC integrates [Agent Reach](https://github.com/Panniantong/Agent-Reach) as the Trust Agent's read-only connector for six external platforms **only**:
+
+- **Xiaohongshu** — search notes, read notes, read loaded comments
+- **Bilibili** — search videos, read videos, hot list, subtitles
+- **BOSS** — search jobs, read job descriptions
+- **V2EX** — hot topics, node topics, read topics, users
+- **Xueqiu** — quotes, stock search, hot posts, hot stocks
+- **Xiaoyuzhou** — podcast episode transcription
+
+The `agent_reach` tool is hard-limited in code and JSON schema to those six channels; other Agent Reach channels (GitHub, YouTube, Reddit, Twitter/X, LinkedIn, Facebook, Instagram, Web) are not exposed through it. Amazon and Flipkart product analysis, scrapers, `search_products`, `web_search`, and `browser_exec` remain unchanged.
+
+Install or refresh the CLI and its channels with:
+
+```bash
+pnpm agent-reach:setup
+```
+
+If you install Agent Reach manually, use its official GitHub Release install and enable the six channels:
+
+```bash
+uv tool install --force https://github.com/Panniantong/Agent-Reach/releases/latest/download/agent-reach.zip
+agent-reach setup
+agent-reach add xiaohongshu
+agent-reach add boss
+agent-reach add xueqiu
+agent-reach add xiaoyuzhou
+```
+
+Configuration: `AGENT_REACH_ENABLED` (default `true`), `AGENT_REACH_BIN` (optional explicit executable path; blank auto-detects PATH and `~/.local/bin`), and `AGENT_REACH_TIMEOUT_MS` (default `90000`). For Xiaohongshu and BOSS search/read, if the site backend requires login or is platform-blocked, the tool automatically retries Agent Reach's documented `--backend public-web` route and labels the result `backend: "public-web"` with completeness unverified. Comments, Bilibili subtitles, and Xiaoyuzhou transcription have no public-web route; they report Agent Reach's structured `NEED_LOGIN`/`NEED_SETUP` error and hint instead of inventing results.
+
 ## Architecture
 
 Monorepo managed with `pnpm` workspaces (`pnpm@10.34.7`):

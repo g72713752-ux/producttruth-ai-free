@@ -52,7 +52,7 @@ Removed/disconnected paths:
 
 - **AgentRuntimeService**: model generation emits `status(phase=model, "Generating response...")`
   before an actual model request; final streaming emits `status(phase=respond, "Writing your
-  response...")` when real answer tokens are produced. Tool calls emit typed `tool` started /
+response...")` when real answer tokens are produced. Tool calls emit typed `tool` started /
   completed / failed events plus matching status narration. Tool progress is passed through
   `ToolExecutionContext.reportProgress` (bound to the call's `operation_id`) into the emitter.
 - **ToolRegistry / agent loop**: every executed tool receives `operationId` and `reportProgress`
@@ -137,20 +137,21 @@ Completion/failure adds `state: "completed" | "failed" | "cancelled"`, matching 
 
 ### Tool-to-narration mapping (from backend, not frontend)
 
-| Actual tool/operation | Running narration |
-| --- | --- |
-| `web_search` | `Searching the web...` |
-| `search_products` | `Searching product listings...` (Amazon/Flipkart context when known) |
-| `browser_exec` / `browser_open` | `Opening relevant websites...` |
-| `review_extractor` / `search_evidence` | `Extracting customer reviews...` |
-| `analyze_product` / `product_analyzer` | `Analyzing product information...` |
-| `compare_products` / `comparison_engine` | `Comparing available products...` |
-| `document_analysis` | `Analyzing your uploaded file...` |
-| `document_generator` | `Creating your research report...` |
-| `evidence` | `Reading collected reviews...` |
-| `session_search` | `Searching your conversations...` |
-| `memory` | `Saving your preference...` |
-| unknown tool | `Running <approved human-readable display name>...` |
+| Actual tool/operation                    | Running narration                                                               |
+| ---------------------------------------- | ------------------------------------------------------------------------------- |
+| `web_search`                             | `Searching the web...`                                                          |
+| `search_products`                        | `Searching product listings...` (Amazon/Flipkart context when known)            |
+| `agent_reach`                            | `Searching Agent Reach channels...` / channel-specific `Searching <channel>...` |
+| `browser_exec` / `browser_open`          | `Opening relevant websites...`                                                  |
+| `review_extractor` / `search_evidence`   | `Extracting customer reviews...`                                                |
+| `analyze_product` / `product_analyzer`   | `Analyzing product information...`                                              |
+| `compare_products` / `comparison_engine` | `Comparing available products...`                                               |
+| `document_analysis`                      | `Analyzing your uploaded file...`                                               |
+| `document_generator`                     | `Creating your research report...`                                              |
+| `evidence`                               | `Reading collected reviews...`                                                  |
+| `session_search`                         | `Searching your conversations...`                                               |
+| `memory`                                 | `Saving your preference...`                                                     |
+| unknown tool                             | `Running <approved human-readable display name>...`                             |
 
 Dynamic counts only come from actual tool results/callbacks (job review counts, document line
 counts, matched product counts). Unknown tools never expose internal function names or raw args.

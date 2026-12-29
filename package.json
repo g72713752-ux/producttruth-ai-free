@@ -13,6 +13,7 @@
     "typecheck": "pnpm --filter \"./packages/*\" build && pnpm --filter @producttruth/worker build && pnpm -r --if-present typecheck && tsc --noEmit",
     "test": "pnpm test:unit && pnpm test:integration",
     "test:agent": "node scripts/bundle-api.cjs && node scripts/test-agent.cjs && node scripts/agent-stream.cjs",
+    "agent-reach:setup": "bash scripts/setup-agent-reach.sh",
     "test:unit": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
     "db:test": "node scripts/run-db-tests.mjs"

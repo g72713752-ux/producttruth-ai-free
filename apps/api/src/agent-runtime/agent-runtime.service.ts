@@ -56,6 +56,7 @@ import {
 } from './web-search';
 import { ToolRegistry } from './tool-registry';
 import { AgentEventEmitter } from './agent-events';
+import { buildAgentReachTool } from './agent-reach-tool';
 import { userFacingAIFailureMessage } from '../common/ai-error-message';
 
 const NO_EVIDENCE_ANSWER =
@@ -770,6 +771,19 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
       },
     });
 
+    if (cfg.AGENT_REACH_ENABLED) {
+      const agentReachTimeoutMs = Math.max(
+        5_000,
+        Math.min(cfg.AGENT_REACH_TIMEOUT_MS, cfg.AGENT_TIMEOUT_MS - 5_000),
+      );
+      registry.register(
+        buildAgentReachTool({
+          bin: cfg.AGENT_REACH_BIN,
+          timeoutMs: agentReachTimeoutMs,
+        }),
+      );
+    }
+
     if (cfg.BROWSER_ENABLED && cfg.ASSISTANT_BROWSER_TOOLS_ENABLED) {
       const toolSchemas = this.ensureAssistantBrowserToolset().getToolSchemas({ ownerId: userId });
       const execSchema = toolSchemas.find((t) => t.name === 'browser_exec');
@@ -1212,15 +1226,17 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
             }
           }
         }
+        const hasAgentReachOutcome = toolEvents.some((event) => event.name === 'agent_reach');
         const answerExplainsMissingEvidence =
-          /\b(?:no|zero|empty|0)\s+(?:matching\s+)?(?:review|reviews|evidence|records?|data|results?|scores?|aspects?)\b|couldn[’']?t find|could not find|cannot find|can[’']?t find|unable to (?:find|retrieve|fetch|analy[sz]|summari[sz])|not available|unavailable|failed|rate.?limit|429|no basis|nothing to summarize/i.test(
+          /\b(?:no|zero|empty|0)\s+(?:matching\s+)?(?:review|reviews|evidence|records?|data|results?|scores?|aspects?)\b|couldn[’']?t find|could not find|cannot find|can[’']?t find|unable to (?:find|retrieve|fetch|analy[sz]|summari[sz])|not available|unavailable|failed|rate.?limit|429|no basis|nothing to summarize|(?:requires?|needs?)\s+(?:a\s+)?(?:login|sign.?in|setup|configuration|api\s*key|browser\s+session)|login\s+(?:is\s+)?required|not\s+(?:logged\s+in|configured|set\s+up)|upstream\s+(?:error|issue|problem)/i.test(
             rawAnswerText,
           );
         const unverified =
           !params.direct &&
           !insufficientFromModel &&
           validCitationIds.length === 0 &&
-          !answerExplainsMissingEvidence;
+          !answerExplainsMissingEvidence &&
+          !hasAgentReachOutcome;
         const sanitizedAnswer =
           params.localAnswer !== undefined
             ? params.localAnswer
