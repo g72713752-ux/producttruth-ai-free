@@ -4,6 +4,20 @@ import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 
 export const AGENT_REACH_CHANNELS = [
+  'github',
+  'youtube',
+  'web',
+  'reddit',
+  'linkedin',
+  'twitter',
+  'facebook',
+  'instagram',
+] as const;
+
+export type AgentReachChannel = (typeof AGENT_REACH_CHANNELS)[number];
+
+// Channels the Trust Agent must never invoke, even if they are installed in the CLI.
+export const AGENT_REACH_BLOCKED_CHANNELS = [
   'xiaohongshu',
   'bilibili',
   'boss',
@@ -12,39 +26,42 @@ export const AGENT_REACH_CHANNELS = [
   'xiaoyuzhou',
 ] as const;
 
-export type AgentReachChannel = (typeof AGENT_REACH_CHANNELS)[number];
+export type AgentReachBlockedChannel = (typeof AGENT_REACH_BLOCKED_CHANNELS)[number];
 
 export const AGENT_REACH_ACTION_LIST = [
   'search',
   'read',
-  'comments',
-  'hot',
   'subtitle',
-  'node',
-  'user',
-  'quote',
-  'hot_posts',
-  'hot_stocks',
   'transcribe',
+  'subreddit',
+  'jobs',
+  'profile',
+  'tweets',
+  'thread',
+  'posts',
 ] as const;
 
 export type AgentReachAction = (typeof AGENT_REACH_ACTION_LIST)[number];
 
 export const AGENT_REACH_CHANNEL_ACTIONS: Record<AgentReachChannel, readonly AgentReachAction[]> = {
-  xiaohongshu: ['search', 'read', 'comments'],
-  bilibili: ['search', 'read', 'hot', 'subtitle'],
-  boss: ['search', 'read'],
-  v2ex: ['hot', 'node', 'read', 'user'],
-  xueqiu: ['quote', 'search', 'hot_posts', 'hot_stocks'],
-  xiaoyuzhou: ['transcribe'],
+  github: ['search', 'read'],
+  youtube: ['read', 'search', 'subtitle', 'transcribe'],
+  web: ['search', 'read'],
+  reddit: ['search', 'read', 'subreddit'],
+  linkedin: ['jobs', 'read'],
+  twitter: ['search', 'profile', 'tweets', 'thread'],
+  facebook: ['search', 'profile'],
+  instagram: ['search', 'profile', 'posts'],
 };
 
 // Agent Reach documents a public-web route only for these channel/action pairs.
 const AGENT_REACH_PUBLIC_WEB_ACTIONS: Partial<
   Record<AgentReachChannel, readonly AgentReachAction[]>
 > = {
-  xiaohongshu: ['search', 'read'],
-  boss: ['search', 'read'],
+  reddit: ['search', 'read'],
+  linkedin: ['jobs', 'read'],
+  twitter: ['search'],
+  facebook: ['search'],
 };
 
 const PUBLIC_WEB_FALLBACK_ERROR_CODES = new Set([
@@ -83,7 +100,8 @@ export interface ValidatedAgentReachInput {
   action: AgentReachAction;
   query?: string;
   target?: string;
-  city?: string;
+  location?: string;
+  lang?: string;
   limit?: number;
 }
 
@@ -93,7 +111,8 @@ type ValidationResult =
 
 const MAX_QUERY_CHARS = 1000;
 const MAX_TARGET_CHARS = 2000;
-const MAX_CITY_CHARS = 80;
+const MAX_LOCATION_CHARS = 120;
+const MAX_LANG_CHARS = 20;
 const MAX_LIMIT = 20;
 const MAX_PROCESS_OUTPUT_CHARS = 2_000_000;
 const MAX_STDERR_CHARS = 100_000;
@@ -187,14 +206,16 @@ function cleanPositional(value: unknown, maxChars: number): string | null {
 function requiredFieldForAction(action: AgentReachAction): 'query' | 'target' | null {
   switch (action) {
     case 'search':
-    case 'node':
-    case 'quote':
-    case 'user':
+    case 'subreddit':
+    case 'jobs':
+    case 'profile':
+    case 'tweets':
+    case 'posts':
       return 'query';
     case 'read':
-    case 'comments':
     case 'subtitle':
     case 'transcribe':
+    case 'thread':
       return 'target';
     default:
       return null;
@@ -204,17 +225,28 @@ function requiredFieldForAction(action: AgentReachAction): 'query' | 'target' | 
 function actionSupportsLimit(action: AgentReachAction): boolean {
   return (
     action === 'search' ||
-    action === 'hot' ||
-    action === 'node' ||
-    action === 'comments' ||
-    action === 'hot_posts' ||
-    action === 'hot_stocks'
+    action === 'subreddit' ||
+    action === 'jobs' ||
+    action === 'tweets' ||
+    action === 'posts'
   );
 }
 
 function validateAgentReachInput(raw: Record<string, unknown>): ValidationResult {
   const rawChannel = typeof raw.channel === 'string' ? raw.channel.trim().toLowerCase() : '';
   const rawAction = typeof raw.action === 'string' ? raw.action.trim().toLowerCase() : '';
+  if (AGENT_REACH_BLOCKED_CHANNELS.includes(rawChannel as AgentReachBlockedChannel)) {
+    return {
+      ok: false,
+      channel: rawChannel,
+      action: rawAction,
+      error: {
+        code: 'BAD_INPUT',
+        message: `Channel "${rawChannel}" is disabled for Trust Agent and cannot be used. Trust Agent is limited to: ${AGENT_REACH_CHANNELS.join(', ')}.`,
+        hint: `Use one of: ${AGENT_REACH_CHANNELS.join(', ')}.`,
+      },
+    };
+  }
   if (!rawChannel || !AGENT_REACH_CHANNELS.includes(rawChannel as AgentReachChannel)) {
     return {
       ok: false,
@@ -248,12 +280,12 @@ function validateAgentReachInput(raw: Record<string, unknown>): ValidationResult
     const query = cleanPositional(raw.query, MAX_QUERY_CHARS);
     if (!query) {
       const fieldHint =
-        action === 'node'
-          ? 'query must be a V2EX node name (for example, python).'
-          : action === 'quote'
-            ? 'query must be a stock symbol (for example, SH600519 or AAPL).'
-            : action === 'user'
-              ? 'query must be a V2EX username.'
+        action === 'subreddit'
+          ? 'query must be a subreddit name without r/ (for example, python).'
+          : action === 'jobs'
+            ? 'query must be non-empty job keywords (for example, python developer).'
+            : action === 'profile' || action === 'tweets' || action === 'posts'
+              ? 'query must be a username/handle without @ (for example, nasa or OpenAI).'
               : 'query must be a non-empty search query.';
       return {
         ok: false,
@@ -279,28 +311,67 @@ function validateAgentReachInput(raw: Record<string, unknown>): ValidationResult
         error: {
           code: 'BAD_INPUT',
           message: `Missing or invalid target for ${channel} ${action}.`,
-          hint: 'target must be a URL, note/video/topic ID, or job/podcast link.',
+          hint: 'target must be a supported URL or ID for the channel action (repository, video, post, job, tweet, or web page).',
         },
       };
     }
     input.target = target;
   }
 
-  if (channel === 'boss' && action === 'search' && raw.city !== undefined) {
-    const city = cleanPositional(raw.city, MAX_CITY_CHARS);
-    if (!city) {
+  if (channel === 'linkedin' && action === 'jobs' && raw.location !== undefined) {
+    const location = cleanPositional(raw.location, MAX_LOCATION_CHARS);
+    if (!location) {
       return {
         ok: false,
         channel,
         action,
         error: {
           code: 'BAD_INPUT',
-          message: 'Invalid city for BOSS job search.',
-          hint: 'city must be a non-empty city name, for example 深圳.',
+          message: 'Invalid location for linkedin jobs.',
+          hint: 'location must be a non-empty city or country name.',
         },
       };
     }
-    input.city = city;
+    input.location = location;
+  } else if (raw.location !== undefined) {
+    return {
+      ok: false,
+      channel,
+      action,
+      error: {
+        code: 'BAD_INPUT',
+        message: `location is not supported for ${channel} ${action}.`,
+        hint: 'Only linkedin jobs supports location.',
+      },
+    };
+  }
+
+  if (channel === 'youtube' && action === 'subtitle' && raw.lang !== undefined) {
+    const lang = cleanPositional(raw.lang, MAX_LANG_CHARS);
+    if (!lang) {
+      return {
+        ok: false,
+        channel,
+        action,
+        error: {
+          code: 'BAD_INPUT',
+          message: 'Invalid lang for youtube subtitle.',
+          hint: 'lang must be a non-empty language code such as en.',
+        },
+      };
+    }
+    input.lang = lang;
+  } else if (raw.lang !== undefined) {
+    return {
+      ok: false,
+      channel,
+      action,
+      error: {
+        code: 'BAD_INPUT',
+        message: `lang is not supported for ${channel} ${action}.`,
+        hint: 'Only youtube subtitle supports lang.',
+      },
+    };
   }
 
   if (raw.limit !== undefined) {
@@ -336,8 +407,11 @@ export function buildAgentReachArgv(
   const required = requiredFieldForAction(input.action);
   if (required === 'query' && input.query) args.push(input.query);
   if (required === 'target' && input.target) args.push(input.target);
-  if (input.channel === 'boss' && input.action === 'search' && input.city) {
-    args.push('--city', input.city);
+  if (input.channel === 'linkedin' && input.action === 'jobs' && input.location) {
+    args.push('--location', input.location);
+  }
+  if (input.channel === 'youtube' && input.action === 'subtitle' && input.lang) {
+    args.push('--lang', input.lang);
   }
   if (input.limit !== undefined && actionSupportsLimit(input.action)) {
     args.push('--limit', String(input.limit));

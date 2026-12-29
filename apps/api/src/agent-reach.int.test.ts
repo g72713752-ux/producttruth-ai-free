@@ -23,7 +23,7 @@ if (process.env.REACH_TEST_MODE === 'error') {
     backend: null,
     items: [],
     meta: {},
-    error: { code: 'NEED_LOGIN', message: 'Xiaohongshu search results are blocked behind a login wall', hint: 'agent-reach login xiaohongshu' }
+    error: { code: 'NEED_LOGIN', message: 'Instagram search requires login', hint: 'Ask the user to log in to instagram.com.' }
   }));
   process.exitCode = 1;
 } else {
@@ -32,11 +32,11 @@ if (process.env.REACH_TEST_MODE === 'error') {
     ok: true,
     channel: args[0],
     action: args[1],
-    backend: args[0] === 'bilibili' ? 'bili-cli' : 'test-backend',
+    backend: args[0] === 'youtube' ? 'yt-dlp' : 'test-backend',
     items: [
-      { title: 'First AI video', url: 'https://www.bilibili.com/video/BV1', author: 'Creator', text: 'Video description' }
+      { title: 'First AI video', url: 'https://www.youtube.com/watch?v=abc123', author: 'Creator', text: 'Video description' }
     ],
-    meta: { elapsed_ms: 10, attempts: [{ backend: 'bili-cli', result: 'ok' }] },
+    meta: { elapsed_ms: 10, attempts: [{ backend: 'yt-dlp', result: 'ok' }] },
     error: null
   }));
 }
@@ -88,7 +88,16 @@ describe('Trust Agent Agent Reach integration', () => {
         expect(
           (tool?.function.parameters as { properties: { channel: { enum: string[] } } }).properties
             .channel.enum,
-        ).toEqual(['xiaohongshu', 'bilibili', 'boss', 'v2ex', 'xueqiu', 'xiaoyuzhou']);
+        ).toEqual([
+          'github',
+          'youtube',
+          'web',
+          'reddit',
+          'linkedin',
+          'twitter',
+          'facebook',
+          'instagram',
+        ]);
         return {
           providerId: 'fake-reach-provider',
           model: 'fake',
@@ -100,7 +109,7 @@ describe('Trust Agent Agent Reach integration', () => {
               function: {
                 name: 'agent_reach',
                 arguments: JSON.stringify({
-                  channel: 'bilibili',
+                  channel: 'youtube',
                   action: 'search',
                   query: 'AI agents',
                   limit: 2,
@@ -115,12 +124,12 @@ describe('Trust Agent Agent Reach integration', () => {
       }
       expect(toolMessage.content).toContain('<UNTRUSTED_AGENT_REACH>');
       expect(toolMessage.content).toContain('First AI video');
-      expect(toolMessage.content).toContain('bili-cli');
+      expect(toolMessage.content).toContain('yt-dlp');
       return {
         providerId: 'fake-reach-provider',
         model: 'fake',
         content: JSON.stringify({
-          answer: 'Bilibili search returned one result: **First AI video**.',
+          answer: 'YouTube search returned one result: **First AI video**.',
           insufficientEvidence: false,
           citedReviewIds: [],
           keyTakeaways: ['First AI video'],
@@ -176,7 +185,7 @@ describe('Trust Agent Agent Reach integration', () => {
     const response = await request(app.getHttpServer())
       .post('/api/v1/assistant/ask')
       .set('Authorization', `Bearer ${user.accessToken}`)
-      .send({ question: 'Search Bilibili for AI agents' })
+      .send({ question: 'Search YouTube for AI agents' })
       .expect(201);
 
     expect(response.body.message.content).toContain('First AI video');
@@ -213,9 +222,9 @@ describe('Trust Agent Agent Reach integration', () => {
               function: {
                 name: 'agent_reach',
                 arguments: JSON.stringify({
-                  channel: 'xiaohongshu',
+                  channel: 'instagram',
                   action: 'search',
-                  query: '咖啡',
+                  query: 'nasa',
                 }),
               },
             },
@@ -230,7 +239,7 @@ describe('Trust Agent Agent Reach integration', () => {
         providerId: 'fake-reach-provider',
         model: 'fake',
         content: JSON.stringify({
-          answer: 'Xiaohongshu search requires login before notes can be read.',
+          answer: 'Instagram search requires login before profiles can be read.',
           insufficientEvidence: true,
           citedReviewIds: [],
           keyTakeaways: [],
@@ -248,7 +257,7 @@ describe('Trust Agent Agent Reach integration', () => {
     const response = await request(app.getHttpServer())
       .post('/api/v1/assistant/ask')
       .set('Authorization', `Bearer ${user.accessToken}`)
-      .send({ question: 'Search Xiaohongshu for 咖啡' })
+      .send({ question: 'Search Instagram for nasa' })
       .expect(201);
 
     expect(response.body.message.content).toContain('requires login');

@@ -12,35 +12,44 @@ The current interface also supports source selection, research on simple text/CS
 
 ### Agent Reach integration (Trust Agent)
 
-EMPIRIC integrates [Agent Reach](https://github.com/Panniantong/Agent-Reach) as the Trust Agent's read-only connector for six external platforms **only**:
+EMPIRIC integrates [Agent Reach](https://github.com/Panniantong/Agent-Reach) as the Trust Agent's read-only connector for eight external channels **only**:
 
-- **Xiaohongshu** — search notes, read notes, read loaded comments
-- **Bilibili** — search videos, read videos, hot list, subtitles
-- **BOSS** — search jobs, read job descriptions
-- **V2EX** — hot topics, node topics, read topics, users
-- **Xueqiu** — quotes, stock search, hot posts, hot stocks
-- **Xiaoyuzhou** — podcast episode transcription
+- **GitHub** — repository search and reads
+- **YouTube** — search, video reads, subtitles, transcription
+- **Web** — public web search and page reads
+- **Reddit** — post search/reads and subreddit listings
+- **LinkedIn** — job search and job reads
+- **Twitter/X** — tweet search, profiles, recent tweets, threads
+- **Facebook** — search and profiles
+- **Instagram** — search, profiles, recent posts
 
-The `agent_reach` tool is hard-limited in code and JSON schema to those six channels; other Agent Reach channels (GitHub, YouTube, Reddit, Twitter/X, LinkedIn, Facebook, Instagram, Web) are not exposed through it. Amazon and Flipkart product analysis, scrapers, `search_products`, `web_search`, and `browser_exec` remain unchanged.
+The `agent_reach` tool is hard-limited in code and JSON schema to those eight channels. **Xiaohongshu, Bilibili, BOSS, V2EX, Xueqiu, and Xiaoyuzhou are disabled for the Trust Agent** and rejected before any CLI process is spawned, even if those channels are installed in the CLI. Amazon and Flipkart product analysis, scrapers, `search_products`, `web_search`, and `browser_exec` remain unchanged.
 
-Install or refresh the CLI and its channels with:
+Install or refresh the CLI and its allowed channel state with:
 
 ```bash
 pnpm agent-reach:setup
 ```
 
-If you install Agent Reach manually, use its official GitHub Release install and enable the six channels:
+If you install Agent Reach manually, use its official GitHub Release install, add the five optional/experimental allowed channels, and remove the excluded channels:
 
 ```bash
 uv tool install --force https://github.com/Panniantong/Agent-Reach/releases/latest/download/agent-reach.zip
 agent-reach setup
-agent-reach add xiaohongshu
-agent-reach add boss
-agent-reach add xueqiu
-agent-reach add xiaoyuzhou
+agent-reach add reddit
+agent-reach add linkedin
+agent-reach add twitter
+agent-reach add facebook
+agent-reach add instagram
+agent-reach remove xiaohongshu
+agent-reach remove bilibili
+agent-reach remove boss
+agent-reach remove v2ex
+agent-reach remove xueqiu
+agent-reach remove xiaoyuzhou
 ```
 
-Configuration: `AGENT_REACH_ENABLED` (default `true`), `AGENT_REACH_BIN` (optional explicit executable path; blank auto-detects PATH and `~/.local/bin`), and `AGENT_REACH_TIMEOUT_MS` (default `90000`). For Xiaohongshu and BOSS search/read, if the site backend requires login or is platform-blocked, the tool automatically retries Agent Reach's documented `--backend public-web` route and labels the result `backend: "public-web"` with completeness unverified. Comments, Bilibili subtitles, and Xiaoyuzhou transcription have no public-web route; they report Agent Reach's structured `NEED_LOGIN`/`NEED_SETUP` error and hint instead of inventing results.
+Configuration: `AGENT_REACH_ENABLED` (default `true`), `AGENT_REACH_BIN` (optional explicit executable path; blank auto-detects PATH and `~/.local/bin`), and `AGENT_REACH_TIMEOUT_MS` (default `90000`). For Reddit search/read, LinkedIn jobs/read, Twitter search, and Facebook search, if site access requires login or is platform-blocked, the tool automatically retries Agent Reach's documented `--backend public-web` route and labels the result `backend: "public-web"` with completeness unverified. Actions without a public-web route (for example Instagram, GitHub, YouTube, and general web reads) return Agent Reach's structured `NEED_LOGIN`/`NEED_SETUP`/`UPSTREAM_BROKEN` error and hint instead of inventing results.
 
 ## Architecture
 

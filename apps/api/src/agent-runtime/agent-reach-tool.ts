@@ -7,12 +7,14 @@ import {
 } from './agent-reach';
 
 const CHANNEL_LABELS: Record<(typeof AGENT_REACH_CHANNELS)[number], string> = {
-  xiaohongshu: 'Xiaohongshu',
-  bilibili: 'Bilibili',
-  boss: 'BOSS',
-  v2ex: 'V2EX',
-  xueqiu: 'Xueqiu',
-  xiaoyuzhou: 'Xiaoyuzhou',
+  github: 'GitHub',
+  youtube: 'YouTube',
+  web: 'Web',
+  reddit: 'Reddit',
+  linkedin: 'LinkedIn',
+  twitter: 'Twitter/X',
+  facebook: 'Facebook',
+  instagram: 'Instagram',
 };
 
 export function buildAgentReachTool(options: {
@@ -24,7 +26,7 @@ export function buildAgentReachTool(options: {
   ).join('; ');
   return {
     name: 'agent_reach',
-    description: `Search and read public content through the integrated Agent Reach CLI on exactly six platforms only: Xiaohongshu, Bilibili, BOSS, V2EX, Xueqiu, and Xiaoyuzhou. Available actions by channel — ${actionSummary}. Use for social notes, Bilibili videos, BOSS jobs, V2EX topics/users, Xueqiu stocks/posts, and Xiaoyuzhou podcast transcription on those platforms. Never use this tool for any other platform. Returns structured JSON with items, backend, and error code/hint; login or setup limitations are reported honestly instead of fabricated. For Xiaohongshu/BOSS search or read, if site access is login-gated or platform-blocked the tool automatically retries Agent Reach's public-web route and labels backend="public-web" with completeness unverified.`,
+    description: `Search and read public content through the integrated Agent Reach CLI on exactly eight platforms only: GitHub, YouTube, Web, Reddit, LinkedIn, Twitter/X, Facebook, and Instagram. Available actions by channel — ${actionSummary}. Use for repositories, YouTube videos/subtitles, public pages and web search, Reddit posts/subreddits, LinkedIn jobs, tweets/profiles, Facebook, and Instagram. Never use this tool for Xiaohongshu, Bilibili, BOSS, V2EX, Xueqiu, Xiaoyuzhou, or any other platform — those channels are disabled for Trust Agent. Returns structured JSON with items, backend, and error code/hint; login or setup limitations are reported honestly instead of fabricated. For Reddit search/read, LinkedIn jobs/read, Twitter search, and Facebook search, if site access is login-gated or platform-blocked the tool automatically retries Agent Reach's public-web route and labels backend="public-web" with completeness unverified.`,
     parameters: {
       type: 'object',
       properties: {
@@ -32,33 +34,37 @@ export function buildAgentReachTool(options: {
           type: 'string',
           enum: [...AGENT_REACH_CHANNELS],
           description:
-            'Platform to query. Only these six are allowed: xiaohongshu, bilibili, boss, v2ex, xueqiu, xiaoyuzhou.',
+            'Platform to query. Only these eight are allowed: github, youtube, web, reddit, linkedin, twitter, facebook, instagram.',
         },
         action: {
           type: 'string',
           enum: [...AGENT_REACH_ACTION_LIST],
           description:
-            'Channel action. xiaohongshu: search/read/comments; bilibili: search/read/hot/subtitle; boss: search/read; v2ex: hot/node/read/user; xueqiu: quote/search/hot_posts/hot_stocks; xiaoyuzhou: transcribe.',
+            'Channel action. github: search/read; youtube: read/search/subtitle/transcribe; web: search/read; reddit: search/read/subreddit; linkedin: jobs/read; twitter: search/profile/tweets/thread; facebook: search/profile; instagram: search/profile/posts.',
         },
         query: {
           type: 'string',
           description:
-            'Required text for search (all search actions), node (V2EX node name), quote (Xueqiu stock symbol), or user (V2EX username).',
+            'Required for search, subreddit, jobs, profile, tweets, and posts: search terms, subreddit name without r/, job keywords, or username/handle without @.',
         },
         target: {
           type: 'string',
           description:
-            'Required target for read/comments/subtitle/transcribe: a full note/video/job/topic/episode URL, or the channel-specific ID.',
+            'Required for read, subtitle, transcribe, and thread: a supported URL or ID (repository, video, Reddit post, LinkedIn job, tweet, or web page).',
         },
-        city: {
+        location: {
           type: 'string',
-          description: 'Optional city for BOSS job search, for example 深圳.',
+          description: 'Optional city or country for linkedin jobs only.',
+        },
+        lang: {
+          type: 'string',
+          description: 'Optional language code for youtube subtitle only (for example, en).',
         },
         limit: {
           type: 'integer',
           minimum: 1,
           maximum: 20,
-          description: 'Maximum results for supported list/search actions (1-20).',
+          description: 'Maximum results for search, subreddit, jobs, tweets, or posts (1-20).',
         },
       },
       required: ['channel', 'action'],
@@ -74,12 +80,19 @@ export function buildAgentReachTool(options: {
         channel in CHANNEL_LABELS
           ? CHANNEL_LABELS[channel as keyof typeof CHANNEL_LABELS]
           : 'Agent Reach channels';
+      const isReadingAction =
+        action === 'read' ||
+        action === 'subtitle' ||
+        action === 'transcribe' ||
+        action === 'thread' ||
+        action === 'profile' ||
+        action === 'tweets' ||
+        action === 'posts';
+      const isJobSearch = channel === 'linkedin' && action === 'jobs';
       ctx.reportProgress?.({
-        message:
-          action === 'read' ||
-          action === 'comments' ||
-          action === 'subtitle' ||
-          action === 'transcribe'
+        message: isJobSearch
+          ? `Searching ${label} jobs...`
+          : isReadingAction
             ? `Reading ${label}...`
             : `Searching ${label}...`,
       });

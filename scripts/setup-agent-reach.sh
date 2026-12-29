@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Install/refresh Agent Reach and enable the six channels used by EMPIRIC's Trust Agent.
+# Install/refresh Agent Reach and enable only the channels allowed for EMPIRIC's
+# Trust Agent: github, youtube, web, reddit, linkedin, twitter, facebook, instagram.
+# The six excluded channels are removed and hard-blocked in API code and schema.
 # Idempotent; safe to re-run. Does not log in to any platform or print credentials.
 set -euo pipefail
 
@@ -20,10 +22,17 @@ fi
 
 agent-reach setup >/dev/null
 
-for channel in xiaohongshu boss xueqiu xiaoyuzhou; do
+# Trust Agent must never invoke these six channels, so remove them from the CLI state too.
+for channel in xiaohongshu bilibili boss v2ex xueqiu xiaoyuzhou; do
+  agent-reach remove "$channel" >/dev/null
+done
+
+# Add the remaining allowed channels (browser-based ones use public-web until login).
+for channel in reddit linkedin twitter facebook instagram; do
   agent-reach add "$channel" >/dev/null
 done
 
-agent-reach channels xiaohongshu bilibili boss v2ex xueqiu xiaoyuzhou >/dev/null
-echo "Agent Reach is ready for Trust Agent channels: xiaohongshu, bilibili, boss, v2ex, xueqiu, xiaoyuzhou."
+agent-reach channels >/dev/null
+echo "Agent Reach is ready for Trust Agent channels: github, youtube, web, reddit, linkedin, twitter, facebook, instagram."
+echo "Disabled channels: xiaohongshu, bilibili, boss, v2ex, xueqiu, xiaoyuzhou."
 echo "Some platform actions may still require user login or a Groq key; use 'agent-reach doctor --text' to review."
