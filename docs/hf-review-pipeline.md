@@ -45,6 +45,7 @@ with ReviewBuffer() as buffer:
 ```
 
 Behavior:
+
 - Unified schema: `review_id`, `platform`, `product_id`, `product_title`, `rating`,
   `review_title`, `review_text`, `reviewer_name`, `verified_purchase`, `review_date`,
   `scraped_at`.
@@ -61,6 +62,7 @@ Behavior:
   confirmed upload. Failed shard temp files are retained for recovery.
 
 Pipeline integration:
+
 - API in-memory runner and BullMQ worker both call `syncReviewsToHuggingFace()` after
   review normalization/deduplication and before AI analysis, so scraped reviews are
   archived even if the AI stage later fails or is rate-limited.
@@ -76,6 +78,7 @@ pip install -r requirements-hf-pipeline.txt
 ## 3. Web app query service (DuckDB over HTTP)
 
 `apps/web/lib/reviews/hf-duckdb.ts`:
+
 - Uses `@duckdb/node-api` with `httpfs` and DuckDB `HUGGINGFACE` secret
   (`HF_READ_TOKEN` passed as a bound parameter).
 - One reusable in-memory DuckDB instance per server process, serialized query queue,

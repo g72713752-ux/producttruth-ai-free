@@ -8,12 +8,12 @@ ProductTruth AI collects live **standard** jobs through the two local Apify Acto
 
 Supported actor service endpoints:
 
-| Method | Path | Purpose |
-| ------ | ---- | ------- |
-| `GET` | `/health` | Service liveness (`ok: true`, available actors) |
-| `GET` | `/api/actors` | Actor metadata; used by health checks to verify configured actor IDs are available |
-| `POST` | `/api/run/flipkart` | Run the Flipkart reviews actor clone (`MgqDrxBkXJGDF4P7I`) |
-| `POST` | `/api/run/amazon` | Run the Amazon reviews actor clone (`R8WeJwLuzLZ6g4Bkk`) |
+| Method | Path                | Purpose                                                                            |
+| ------ | ------------------- | ---------------------------------------------------------------------------------- |
+| `GET`  | `/health`           | Service liveness (`ok: true`, available actors)                                    |
+| `GET`  | `/api/actors`       | Actor metadata; used by health checks to verify configured actor IDs are available |
+| `POST` | `/api/run/flipkart` | Run the Flipkart reviews actor clone (`MgqDrxBkXJGDF4P7I`)                         |
+| `POST` | `/api/run/amazon`   | Run the Amazon reviews actor clone (`R8WeJwLuzLZ6g4Bkk`)                           |
 
 The local actor service executes a run synchronously and returns the complete dataset in the POST response. The provider stores the returned items in memory and serves them through `getDatasetItems()` pagination with `provider = 'apify'`, `actorId` set to the configured actor ID, and `estimatedCostUsd = 0` / `actualCostUsd = 0` (`USD`). No browser session, browser run, or page checkpoint rows are created for Apify jobs.
 

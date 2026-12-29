@@ -8,33 +8,33 @@
 
 ### Flipkart (`MgqDrxBkXJGDF4P7I`)
 
-| Actor field | Normalized field |
-| ----------- | ---------------- |
-| `review_id` | `reviewId` |
-| `rating` | `rating` (scale 5) |
-| `title` | `title` |
-| `review_text` | `text` |
-| `date` (`Apr, 2023`, relative strings like `3 months ago`) | `reviewDate` (ISO) |
-| `verified_purchase` | `verifiedPurchase` |
-| `helpful_count` / numeric or string helpful counts | `helpfulVotes` |
-| `product_variant` / `product_attributes` | `variant` |
-| `review_url` / `url` | `sourceUrl` |
-| `product_id` / `page_product_id` | identity check against canonical product ID |
+| Actor field                                                | Normalized field                            |
+| ---------------------------------------------------------- | ------------------------------------------- |
+| `review_id`                                                | `reviewId`                                  |
+| `rating`                                                   | `rating` (scale 5)                          |
+| `title`                                                    | `title`                                     |
+| `review_text`                                              | `text`                                      |
+| `date` (`Apr, 2023`, relative strings like `3 months ago`) | `reviewDate` (ISO)                          |
+| `verified_purchase`                                        | `verifiedPurchase`                          |
+| `helpful_count` / numeric or string helpful counts         | `helpfulVotes`                              |
+| `product_variant` / `product_attributes`                   | `variant`                                   |
+| `review_url` / `url`                                       | `sourceUrl`                                 |
+| `product_id` / `page_product_id`                           | identity check against canonical product ID |
 
 ### Amazon (`R8WeJwLuzLZ6g4Bkk`)
 
-| Actor field | Normalized field |
-| ----------- | ---------------- |
-| `reviewId` | `reviewId` |
-| `ratingScore` | `rating` (scale 5) |
-| `reviewTitle` | `title` |
-| `reviewDescription` | `text` |
-| `date` / `reviewedIn` (ISO or localized review-date text) | `reviewDate` (ISO) |
-| `isVerified` | `verifiedPurchase` |
-| `reviewReaction` (`42 people found this helpful`, `One person found this helpful`, `No people found this helpful`) | `helpfulVotes` |
-| `variant` / `variantAttributes` | `variant` |
-| `reviewUrl` / `reviewCategoryUrl` | `sourceUrl` |
-| `productAsin`, `productOriginalAsin`, `variantAsin`, `product.asin` | identity check against canonical ASIN |
+| Actor field                                                                                                        | Normalized field                      |
+| ------------------------------------------------------------------------------------------------------------------ | ------------------------------------- |
+| `reviewId`                                                                                                         | `reviewId`                            |
+| `ratingScore`                                                                                                      | `rating` (scale 5)                    |
+| `reviewTitle`                                                                                                      | `title`                               |
+| `reviewDescription`                                                                                                | `text`                                |
+| `date` / `reviewedIn` (ISO or localized review-date text)                                                          | `reviewDate` (ISO)                    |
+| `isVerified`                                                                                                       | `verifiedPurchase`                    |
+| `reviewReaction` (`42 people found this helpful`, `One person found this helpful`, `No people found this helpful`) | `helpfulVotes`                        |
+| `variant` / `variantAttributes`                                                                                    | `variant`                             |
+| `reviewUrl` / `reviewCategoryUrl`                                                                                  | `sourceUrl`                           |
+| `productAsin`, `productOriginalAsin`, `variantAsin`, `product.asin`                                                | identity check against canonical ASIN |
 
 ## Dates
 
