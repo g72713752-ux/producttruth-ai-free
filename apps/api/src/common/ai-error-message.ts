@@ -15,3 +15,15 @@ export function userFacingAIFailureMessage(error: unknown): string {
   }
   return 'Research failed. Please retry.';
 }
+
+export function isRecoverableAIFailure(error: unknown): boolean {
+  const message =
+    error instanceof Error
+      ? `${error.name} ${error.message}`
+      : typeof error === 'string'
+        ? error
+        : '';
+  return /HTTP\s*429|too many requests|rate.?limit|HTTP\s*5\d\d|temporarily unavailable|service unavailable|overloaded|bad gateway|gateway timeout|timed out|timeout|fetch failed|econnreset|network|empty message content|non-json content|invalid response json/i.test(
+    message,
+  );
+}

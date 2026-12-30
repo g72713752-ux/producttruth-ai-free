@@ -3,7 +3,11 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Queue } from 'bullmq';
-import { ProductIntelligencePipeline, type AIProvider } from '@producttruth/ai-contracts';
+import {
+  MockAIProvider,
+  ProductIntelligencePipeline,
+  type AIProvider,
+} from '@producttruth/ai-contracts';
 import {
   hasLiveApifyConfig,
   hasLiveBrowserConfig,
@@ -41,6 +45,7 @@ import type { StagehandModuleContext } from '@producttruth/worker/stagehand';
 import { loadWorkerBrowserPackage } from './browser-loader';
 import { loadStagehandPackage } from './stagehand-loader';
 import { sha256Hex } from '../common/crypto';
+import { isRecoverableAIFailure } from '../common/ai-error-message';
 import { DataStoreService } from '../common/data-store.service';
 import { BudgetQuotaService } from '../scraping/budget-quota.service';
 import { assertValidJobTransition, isTerminalStatus } from './job-state-machine';
@@ -627,13 +632,6 @@ export class PipelineRunnerService implements OnModuleDestroy {
       this.transitionJob(jobId, 'ANALYZING', 82);
 
       const aiProvider = this.resolveAIProvider(job.mode === 'sample');
-      const intelligence = new ProductIntelligencePipeline(aiProvider, (progress) => {
-        this.logger.info('Analysis intelligence progress', {
-          job_id: jobId,
-          ...progress,
-        });
-      });
-
       const intelligenceInputs = acceptedNormalized.map((item) => {
         const q = qualityByPersistedId.get(item.id) ?? {
           classification: 'QUALIFIED' as const,
@@ -650,14 +648,44 @@ export class PipelineRunnerService implements OnModuleDestroy {
           qualityReasonCodes: q.reasonCodes,
         };
       });
-
-      const sentiments = await intelligence.runSentimentAnalysis(intelligenceInputs);
       const latestProduct =
         this.store.readLocalState().products.find((p) => p.id === product.id) ?? product;
-      const { reviewAspects, aspectSummaries } = await intelligence.runAspectExtraction(
-        intelligenceInputs,
-        latestProduct.category,
-      );
+      const runIntelligence = async (provider: AIProvider) => {
+        const pipeline = new ProductIntelligencePipeline(provider, (progress) => {
+          this.logger.info('Analysis intelligence progress', {
+            job_id: jobId,
+            ...progress,
+          });
+        });
+        const sentimentResults = await pipeline.runSentimentAnalysis(intelligenceInputs);
+        const aspectResults = await pipeline.runAspectExtraction(
+          intelligenceInputs,
+          latestProduct.category,
+        );
+        return {
+          pipeline,
+          sentiments: sentimentResults,
+          reviewAspects: aspectResults.reviewAspects,
+          aspectSummaries: aspectResults.aspectSummaries,
+        };
+      };
+      let intelligenceRun: Awaited<ReturnType<typeof runIntelligence>>;
+      try {
+        intelligenceRun = await runIntelligence(aiProvider);
+      } catch (error) {
+        if (job.mode === 'sample' || !isRecoverableAIFailure(error)) throw error;
+        this.logger.warn(
+          'Live AI analysis unavailable; completing analysis with deterministic local fallback',
+          {
+            job_id: jobId,
+            errorMessage: error instanceof Error ? error.message.slice(0, 200) : String(error),
+          },
+        );
+        intelligenceRun = await runIntelligence(new MockAIProvider());
+      }
+      const intelligence = intelligenceRun.pipeline;
+      const sentiments = intelligenceRun.sentiments;
+      const { reviewAspects, aspectSummaries } = intelligenceRun;
       const suspicious = intelligence.detectSuspiciousPatterns(intelligenceInputs);
 
       const referenceDateIso = new Date().toISOString();

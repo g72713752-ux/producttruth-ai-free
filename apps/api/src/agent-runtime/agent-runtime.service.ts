@@ -57,7 +57,7 @@ import {
 import { ToolRegistry } from './tool-registry';
 import { AgentEventEmitter } from './agent-events';
 import { buildAgentReachTool } from './agent-reach-tool';
-import { userFacingAIFailureMessage } from '../common/ai-error-message';
+import { isRecoverableAIFailure, userFacingAIFailureMessage } from '../common/ai-error-message';
 
 const NO_EVIDENCE_ANSWER =
   "I couldn't find relevant supporting evidence in the selected EMPIRIC sources. I can't draw a reliable conclusion yet. Try another supported source or analyze a product with collected reviews.";
@@ -1005,29 +1005,62 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
 
             let rawTurnContent = '';
             emitter.status('model', 'Generating response...', 'running');
-            const turnRes = await params.aiProvider.generateAgentTurn!({
-              promptVersion: PROMPT_VERSIONS.ASSISTANT,
-              messages,
-              tools: toolDefs,
-              temperature: 0,
-              maxTokens: 4096,
-              signal: runController.signal,
-              responseFormat: 'json_object',
-              onContentDelta: (delta) => {
-                rawTurnContent += delta;
-                const partial = extractStreamingAnswerField(rawTurnContent);
-                if (
-                  partial !== null &&
-                  partial.length > streamedAnswerText.length &&
-                  partial.startsWith(streamedAnswerText)
-                ) {
-                  const nextChunk = partial.slice(streamedAnswerText.length);
-                  streamedAnswerText = partial;
-                  emitter.status('respond', 'Writing your response...', 'running');
-                  emit({ type: 'assistant_delta', runId, delta: nextChunk });
-                }
-              },
-            });
+            let turnRes;
+            try {
+              turnRes = await params.aiProvider.generateAgentTurn!({
+                promptVersion: PROMPT_VERSIONS.ASSISTANT,
+                messages,
+                tools: toolDefs,
+                temperature: 0,
+                maxTokens: 4096,
+                signal: runController.signal,
+                responseFormat: 'json_object',
+                onContentDelta: (delta) => {
+                  rawTurnContent += delta;
+                  const partial = extractStreamingAnswerField(rawTurnContent);
+                  if (
+                    partial !== null &&
+                    partial.length > streamedAnswerText.length &&
+                    partial.startsWith(streamedAnswerText)
+                  ) {
+                    const nextChunk = partial.slice(streamedAnswerText.length);
+                    streamedAnswerText = partial;
+                    emitter.status('respond', 'Writing your response...', 'running');
+                    emit({ type: 'assistant_delta', runId, delta: nextChunk });
+                  }
+                },
+              });
+            } catch (providerError) {
+              if (runController.signal.aborted || !isRecoverableAIFailure(providerError)) {
+                throw providerError;
+              }
+              this.logger.warn('AI provider unavailable during agent turn; using local fallback', {
+                run_id: runId,
+                conversation_id: params.conversation.id,
+                error_message:
+                  providerError instanceof Error
+                    ? providerError.message.slice(0, 200)
+                    : String(providerError),
+              });
+              lastProviderId = 'local-fallback';
+              lastModel = 'EMPIRIC local fallback';
+              const friendly = userFacingAIFailureMessage(providerError);
+              const fallbackAnswer =
+                turnCandidateReviews.length > 0
+                  ? buildResearchReport(
+                      turnCandidateReviews,
+                      planResearch(params.question, params.context ?? '', params.sourceIds),
+                      false,
+                    )
+                  : `**Unable to finish this step right now**\n\n${friendly}`;
+              finalAssistantContent = JSON.stringify({
+                answer: fallbackAnswer,
+                insufficientEvidence: turnCandidateReviews.length === 0,
+                citedReviewIds: turnCandidateReviews.map((r) => r.reviewId),
+                keyTakeaways: toolEvents.slice(-3).map((event) => event.summary),
+              });
+              break;
+            }
 
             lastProviderId = turnRes.providerId;
             lastModel = turnRes.model;
@@ -1172,21 +1205,47 @@ export class AgentRuntimeService implements SessionTranscriptSource, OnModuleDes
           }
         } else {
           emitter.status('model', 'Generating response...', 'running');
-          const aiRes = await params.aiProvider.generateStructured({
-            taskType: 'ASSISTANT_RESPONSE',
-            promptVersion: PROMPT_VERSIONS.ASSISTANT,
-            systemInstruction,
-            userPayload: groundingUserPayload,
-            schema: AssistantAnswerSchema,
-          });
-          rawAnswerText = aiRes.data.answer;
-          citedIdsFromModel = aiRes.data.citedReviewIds;
-          insufficientFromModel = aiRes.data.insufficientEvidence;
-          lastProviderId = aiRes.providerId;
-          lastModel = aiRes.model;
-          totalTokensUsed = aiRes.tokenUsage?.totalTokens ?? 0;
-          totalCostUsd = aiRes.estimatedCostUsd ?? 0;
-          totalDurationMs = aiRes.durationMs;
+          try {
+            const aiRes = await params.aiProvider.generateStructured({
+              taskType: 'ASSISTANT_RESPONSE',
+              promptVersion: PROMPT_VERSIONS.ASSISTANT,
+              systemInstruction,
+              userPayload: groundingUserPayload,
+              schema: AssistantAnswerSchema,
+            });
+            rawAnswerText = aiRes.data.answer;
+            citedIdsFromModel = aiRes.data.citedReviewIds;
+            insufficientFromModel = aiRes.data.insufficientEvidence;
+            lastProviderId = aiRes.providerId;
+            lastModel = aiRes.model;
+            totalTokensUsed = aiRes.tokenUsage?.totalTokens ?? 0;
+            totalCostUsd = aiRes.estimatedCostUsd ?? 0;
+            totalDurationMs = aiRes.durationMs;
+          } catch (providerError) {
+            if (runController.signal.aborted || !isRecoverableAIFailure(providerError)) {
+              throw providerError;
+            }
+            this.logger.warn('AI provider unavailable for structured turn; using local fallback', {
+              run_id: runId,
+              conversation_id: params.conversation.id,
+              error_message:
+                providerError instanceof Error
+                  ? providerError.message.slice(0, 200)
+                  : String(providerError),
+            });
+            lastProviderId = 'local-fallback';
+            lastModel = 'EMPIRIC local fallback';
+            rawAnswerText =
+              turnCandidateReviews.length > 0
+                ? buildResearchReport(
+                    turnCandidateReviews,
+                    planResearch(params.question, params.context ?? '', params.sourceIds),
+                    false,
+                  )
+                : `**Unable to finish this step right now**\n\n${userFacingAIFailureMessage(providerError)}`;
+            citedIdsFromModel = turnCandidateReviews.map((r) => r.reviewId);
+            insufficientFromModel = turnCandidateReviews.length === 0;
+          }
         }
 
         if (runController.signal.aborted) {

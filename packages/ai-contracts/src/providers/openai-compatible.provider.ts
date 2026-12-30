@@ -108,8 +108,8 @@ export class OpenAICompatibleAIProvider implements AIProvider {
     this.baseUrl = (options.baseUrl ?? 'https://api.tokenrouter.com/v1').replace(/\/$/, '');
     this.model = options.model ?? 'deepseek/deepseek-v4.1-flash-1017-free';
     this.timeoutMs = options.timeoutMs ?? 45000;
-    this.maxRetries = Math.max(0, Math.min(options.maxRetries ?? 5, 8));
-    this.retryBaseDelayMs = Math.max(50, options.retryBaseDelayMs ?? 2000);
+    this.maxRetries = Math.max(0, Math.min(options.maxRetries ?? 3, 8));
+    this.retryBaseDelayMs = Math.max(50, options.retryBaseDelayMs ?? 1500);
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 

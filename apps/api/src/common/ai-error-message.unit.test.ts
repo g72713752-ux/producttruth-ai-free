@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { userFacingAIFailureMessage } from './ai-error-message';
+import { isRecoverableAIFailure, userFacingAIFailureMessage } from './ai-error-message';
 
 describe('userFacingAIFailureMessage', () => {
   it('maps provider rate limits and outages to safe actionable copy', () => {
@@ -18,5 +18,15 @@ describe('userFacingAIFailureMessage', () => {
       'Research failed. Please retry.',
     );
     expect(userFacingAIFailureMessage('HTTP 429 Too many requests')).toContain('rate-limited');
+  });
+
+  it('classifies recoverable provider and transient failures', () => {
+    expect(isRecoverableAIFailure(new Error('AI provider (tokenrouter) HTTP 429'))).toBe(true);
+    expect(isRecoverableAIFailure(new Error('AI provider returned empty message content.'))).toBe(
+      true,
+    );
+    expect(isRecoverableAIFailure(new Error('AI provider returned non-JSON content.'))).toBe(true);
+    expect(isRecoverableAIFailure(new Error('HTTP 503 Service Unavailable'))).toBe(true);
+    expect(isRecoverableAIFailure(new Error('Invalid product URL'))).toBe(false);
   });
 });
