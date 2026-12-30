@@ -427,19 +427,11 @@ export async function executeResearch(
           ? '**Saved preferences**\n\n' + entries.map((e) => '    ' + e).join('\n\n')
           : 'You have no saved preferences.';
     } else if (capabilityQuery) {
-      const maxReviewCapacity = Math.max(
-        store.config.APIFY_MAX_REVIEWS_PER_PRODUCT,
-        store.config.BROWSER_MAX_REVIEWS_PER_PRODUCT,
-        store.config.STAGEHAND_MAX_REVIEWS_PER_PRODUCT,
-      );
       const asksReviewCapacity =
         /how\s+many|reviews?|limit|cap|maximum|max|scrape|collect|one\s+time|at\s+once/i.test(q);
-      const agentReachChannels =
-        'GitHub, YouTube, Web, Reddit, LinkedIn, Twitter/X, Facebook, and Instagram';
-      const agentReachNote = `I can also search public content on ${agentReachChannels} through the integrated Agent Reach tool. That tool is intentionally limited to those eight platforms only (read-only); it never uses Xiaohongshu, Bilibili, BOSS, V2EX, Xueqiu, or Xiaoyuzhou. Amazon and Flipkart product analysis remains available separately. Some platform actions may require a login, browser session, or API key, and I will report that limitation plainly instead of inventing results.`;
       localAnswer = asksReviewCapacity
-        ? `**Review collection capacity**\n\nThere is **no free-tier review cap** per product or per day.\n\n- **Analyze page:** keeps a manual default of **20 reviews** for users who want a quick default; you can still choose 10, 20, 22, 50, 100, 200, 500, or 1,000 there.\n- **Trust Agent:** has **no default review limit**. When you ask me to analyze a product without specifying a count, I collect the full available set up to the configured provider capacity instead of silently stopping at 20. If you specify a count, I use that count.\n\nThe current deployment's configured technical ceiling is **${maxReviewCapacity.toLocaleString('en-US')} reviews per product** across supported providers. Actual collection may be lower depending on how many public reviews the marketplace exposes and how long collection takes.\n\n${agentReachNote}`
-        : `**EMPIRIC capabilities**\n\nI can analyze Amazon and Flipkart products from review evidence, answer product questions, compare products, discover products through free web/browser search, and retain your preferences. Live collection has **no free-tier review-count cap**: the Analyze page defaults to 20 reviews, while Trust Agent has **no default limit** and uses the full configured provider capacity when no count is specified (current technical ceiling ${maxReviewCapacity.toLocaleString('en-US')} reviews per product).\n\n${agentReachNote}`;
+        ? `**Review analysis**\n\nWhen you ask me to analyze a product, I collect as many qualifying public reviews as are available for that product and report only evidence-backed findings.\n\n- Actual review counts depend on the marketplace and how many public reviews are available for the product.\n- I use qualified reviews for the Trust Score and clearly label when evidence is limited.\n- You can ask about a specific product URL, compare products, or request a focus such as battery life, sound quality, or common complaints.`
+        : `**What EMPIRIC can do**\n\n- Analyze Amazon and Flipkart products from review evidence with buyer-focused Trust Score reports.\n- Answer product questions, compare products, and summarize strengths, weaknesses, and recurring complaints.\n- Discover relevant products and research public web sources when you ask.\n- Search and read selected public social and developer platforms in read-only mode when available.\n- Remember your stated preferences and conversation context.\n\nI report verified findings from available evidence and clearly state limitations instead of guessing. Share a product URL, product name, or research question to get started.`;
     } else if (!direct) {
       if (!unmatched && !unsupported && p.sources.length && (p.useSample || productIds.length)) {
         const productSources = new Set(

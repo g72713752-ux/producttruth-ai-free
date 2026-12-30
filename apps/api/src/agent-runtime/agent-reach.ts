@@ -254,7 +254,7 @@ function validateAgentReachInput(raw: Record<string, unknown>): ValidationResult
       action: rawAction,
       error: {
         code: 'BAD_INPUT',
-        message: `Unsupported Agent Reach channel "${rawChannel || '(missing)'}". Trust Agent is limited to: ${AGENT_REACH_CHANNELS.join(', ')}.`,
+        message: 'That public source is not available in this workspace.',
         hint: `Use one of: ${AGENT_REACH_CHANNELS.join(', ')}.`,
       },
     };

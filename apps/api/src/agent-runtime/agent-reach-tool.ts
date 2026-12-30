@@ -26,7 +26,7 @@ export function buildAgentReachTool(options: {
   ).join('; ');
   return {
     name: 'agent_reach',
-    description: `Search and read public content through the integrated Agent Reach CLI on exactly eight platforms only: GitHub, YouTube, Web, Reddit, LinkedIn, Twitter/X, Facebook, and Instagram. Available actions by channel — ${actionSummary}. Use for repositories, YouTube videos/subtitles, public pages and web search, Reddit posts/subreddits, LinkedIn jobs, tweets/profiles, Facebook, and Instagram. Never use this tool for Xiaohongshu, Bilibili, BOSS, V2EX, Xueqiu, Xiaoyuzhou, or any other platform — those channels are disabled for Trust Agent. Returns structured JSON with items, backend, and error code/hint; login or setup limitations are reported honestly instead of fabricated. For Reddit search/read, LinkedIn jobs/read, Twitter search, and Facebook search, if site access is login-gated or platform-blocked the tool automatically retries Agent Reach's public-web route and labels backend="public-web" with completeness unverified.`,
+    description: `Read-only public content lookup on supported platforms (GitHub, YouTube, Web, Reddit, LinkedIn, Twitter/X, Facebook, Instagram). Use for public repositories, videos/subtitles, pages, posts/subreddits, jobs, profiles, tweets/threads, and public search. Available actions — ${actionSummary}. Returns structured results or a clear unavailability reason. Never fabricate results.`,
     parameters: {
       type: 'object',
       properties: {
@@ -79,7 +79,7 @@ export function buildAgentReachTool(options: {
       const label =
         channel in CHANNEL_LABELS
           ? CHANNEL_LABELS[channel as keyof typeof CHANNEL_LABELS]
-          : 'Agent Reach channels';
+          : 'public sources';
       const isReadingAction =
         action === 'read' ||
         action === 'subtitle' ||

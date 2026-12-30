@@ -163,7 +163,7 @@ process.exitCode = 1;
     );
     expect(unknown.ok).toBe(false);
     expect(unknown.error?.code).toBe('BAD_INPUT');
-    expect(unknown.error?.message).toContain('Unsupported Agent Reach channel');
+    expect(unknown.error?.message).toBe('That public source is not available in this workspace.');
     expect(resolver).not.toHaveBeenCalled();
   });
 
@@ -405,7 +405,9 @@ process.exitCode = 1;
     const tool = buildAgentReachTool({ bin: fakeBin, timeoutMs: 2000 });
     expect(tool.name).toBe('agent_reach');
     expect(tool.description).toContain('GitHub, YouTube, Web, Reddit, LinkedIn');
-    expect(tool.description).toContain('Xiaohongshu, Bilibili, BOSS, V2EX, Xueqiu, Xiaoyuzhou');
+    expect(tool.description).not.toContain('Xiaohongshu');
+    expect(tool.description).not.toContain('Bilibili');
+    expect(tool.description).not.toContain('Xueqiu');
     const parameters = tool.parameters as {
       properties: { channel: { enum: string[] }; action: { enum: string[] } };
     };

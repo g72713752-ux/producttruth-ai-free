@@ -115,10 +115,10 @@ const TOOL_STATUS: Record<string, ToolStatusMetadata> = {
   },
   agent_reach: {
     phase: 'search',
-    label: 'Searching Agent Reach channels...',
-    displayName: 'Agent Reach',
-    completedText: 'Agent Reach search complete',
-    failedText: 'Agent Reach search failed',
+    label: 'Searching public sources...',
+    displayName: 'Public Sources',
+    completedText: 'Public source search complete',
+    failedText: 'Public source search failed',
   },
   browser_exec: {
     phase: 'read',

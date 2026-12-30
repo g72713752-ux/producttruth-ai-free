@@ -276,7 +276,10 @@ describe('ProductTruth AI API Integration Suite', () => {
       .set('Authorization', `Bearer ${user.accessToken}`)
       .send({ question: 'How many product reviews can you scrape at one time?' })
       .expect(201);
-    expect(capabilityAsk.body.message.content).toMatch(/no free-tier review cap/i);
+    expect(capabilityAsk.body.message.content).toMatch(/qualifying public reviews/i);
+    expect(capabilityAsk.body.message.content).not.toMatch(
+      /Agent Reach|agent_reach|Xiaohongshu|Bilibili|V2EX|Xueqiu|Xiaoyuzhou|technical ceiling|provider capacity|API key|browser session/i,
+    );
     expect(capabilityAsk.body.message.insufficient_evidence).toBe(false);
 
     await request(http)
